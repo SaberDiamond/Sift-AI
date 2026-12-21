@@ -22,6 +22,7 @@ const server=createServer(async(req,res)=>{
   }
   if(url.startsWith('/api/')){
     if(req.method==='GET'){
+      if(url==='/api/companies')return json([])
       if(url==='/api/cases')return json(created?[{...c,title:c.brief.problem,updated_at:new Date()}]:[])
       if(url==='/api/cases/example/activity')return json({events:[],pending:[]})
       return url==='/api/cases/example'?json(c):json({},404)

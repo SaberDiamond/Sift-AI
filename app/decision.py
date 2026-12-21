@@ -82,6 +82,8 @@ def catalog(workflow_id: str, state: dict) -> Catalog:
                 else:
                     page = f" p.{finding.page}" if finding.page else ""
                     source = f"{finding.document}{page} | {finding.chunk_id}"
+                    if version := state.get("planning", {}).get("company_document_version"):
+                        source += f" | company profile v{version}"
                     kind = "document"
                 speculative = HYPOTHETICAL.search(finding.evidence)
                 if speculative:

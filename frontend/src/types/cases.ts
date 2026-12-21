@@ -16,7 +16,24 @@ interface Identity {
   version: number
   status: 'clarifying'|'review'|'approved'
 }
+export interface Background {
+  name:string
+  industry:string
+  product:string
+  target_customers:string
+  business_model:string
+  strategic_priorities:string
+  notes:string
+}
+export interface Company extends Background {
+  company_id:string
+  version:number
+  workspace_id:string
+}
 export interface Summary extends Identity {
+  company_id?:string|null
+  company_name?:string|null
+  company_version?:number|null
   title: string
   created_at: string
   updated_at: string
@@ -30,6 +47,7 @@ export interface Summary extends Identity {
   decision_id: string|null
 }
 export interface CaseView extends Identity {
+  company?:Company
   brief: Brief
   questions: {question: string; fallback: string}[]
   review_flags: {field: string; reason: string; action:'review'|'removed'}[]

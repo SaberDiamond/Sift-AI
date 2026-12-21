@@ -6,6 +6,7 @@ import {useCases} from '../context/Cases'
 import {useResource} from '../hooks/useResource'
 import {Badge,Button,Card,Loading,Problem} from '../components/ui'
 import {useCommand} from '../components/ui/Actions'
+import {Snapshot} from '../components/cases/Company'
 import {BriefPanel} from '../components/cases/Brief'
 import {ActivityView} from '../components/workflow/Findings'
 import {RequestPlan,Plan} from '../components/workflow/Plan'
@@ -67,7 +68,7 @@ export function CaseDesk({c,events}:{c:CaseView;events:Events}){
   }
   return <div className="stack">
     <div className="actions justify-between">
-      <div className="min-w-0 flex-1"><Badge tone="green">Brief approved</Badge>
+      <div className="min-w-0 flex-1"><Badge tone="green">Brief approved</Badge>{c.company && <Badge>{c.company.name} · v{c.company.version}</Badge>}
         <h1 className="case-title">{c.brief.problem}</h1></div>
       <Button className="secondary" disabled={cmd.busy} onClick={refresh}>Refresh</Button>
     </div>
@@ -85,6 +86,7 @@ export function CaseDesk({c,events}:{c:CaseView;events:Events}){
         {!flow.error && <Link className="link" to={w?.status==='finished'?'?view=decisions':'?view=plan'}>
           {w?.status==='finished'?'Open decisions →':w?'Review tasks →':'Plan investigation →'}</Link>}
       </Card>
+      {c.company && <Snapshot company={c.company}/>}
       <BriefPanel c={c} locked save={()=>{}} approve={()=>{}}/>
     </>}
     {tab==='consultant' && <Card className="panel"><h2>Consultant</h2>
@@ -95,11 +97,12 @@ export function CaseDesk({c,events}:{c:CaseView;events:Events}){
     {tab==='activity' && activity && <ActivityView activity={activity} tasks={w?.tasks??[]}/>}
     {!events.error && !flow.error && (!activity || flow.data===undefined) && <Loading>Checking saved progress…</Loading>}
     {tab==='plan' && activity && !flow.error && (flow.data===null?
-      <RequestPlan saved={!!active?.has_plan} locked={locked} start={workspace=>change('Preparing the investigation…',()=>backend.start(c,workspace))}/>:
+      <RequestPlan company={c.company} saved={!!active?.has_plan} locked={locked} start={workspace=>change('Preparing the investigation…',()=>backend.start(c,workspace))}/>:
       w && flow.data && <Plan key={w.version} w={w} proposal={flow.data.proposal} locked={locked}
         submit={(task,r)=>change('Recording review and checking approved work…',()=>backend.review(w,task,r))}/>)}
     {(tab==='evidence'||tab==='decisions') && !flow.error && activity && flow.data!==undefined &&
-      (flow.data?.pool && w?tab==='evidence'?<Evidence pool={flow.data.pool}/>:
+      (flow.data?.pool && w?tab==='evidence'?<><small>{w.workspace_id?(c.company?'Company workspace · '+c.company.name+' · profile v'+c.company.version:'Case workspace')+' · '+w.workspace_id:'No document workspace'}</small>
+          <Evidence pool={flow.data.pool}/></>:
         <Decisions w={w} history={flow.data.history} pool={flow.data.pool} locked={locked}
           compare={options=>change('Comparing options locally…',()=>backend.compare(w,options))}
           reason={(tasks,allow)=>change('Preparing the decision brief…',()=>backend.reason(w,tasks,allow))}/>:

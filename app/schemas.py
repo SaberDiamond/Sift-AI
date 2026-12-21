@@ -1,6 +1,7 @@
 """Provider-independent request and execution-plan contracts."""
 
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -12,7 +13,14 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class CompanyChoice(StrictModel):
+    company_id: UUID
+    version: int = Field(strict=True, ge=1)
+    approve_background_transfer: bool = Field(strict=True)
+
+
 class PlanRequest(StrictModel):
+    company: CompanyChoice | None = None
     case: CaseText
     constraints: list[ShortText] = Field(default_factory=list, max_length=20)
 

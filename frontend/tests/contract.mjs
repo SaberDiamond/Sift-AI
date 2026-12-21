@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process"
 import { createInterface } from 'node:readline'
 import assert from 'node:assert/strict'
-import { cases } from '../src/api/cases.ts'
+import { cases, companies } from '../src/api/cases.ts'
 import { backend } from '../src/api/workflow.ts'
 const child=spawn(".venv/bin/python",["-B","-I","-c",`
 import sys,os,json
@@ -19,7 +19,7 @@ t.setUp()
 try:
     stream=PLAN['workstreams'][0]
     t.provider.generate.return_value=response(**(PLAN|{'workstreams':[stream,stream|{'title':'Calculation'},stream|{'title':'Unused'}]}))
-    t.reply.side_effect=[discovery_reply([QUESTION]), discovery_reply(assumptions=['Current schedules apply.','The baseline is 10%.']),strategy(candidate('Pilot','t1.source0'))]
+    t.reply.side_effect=[discovery_reply([QUESTION]), discovery_reply(assumptions=['Current schedules apply.','The baseline is 10%.']),strategy(candidate('Pilot','t1.source0')),discovery_reply()]
     for line in sys.stdin:
         r=t.client.request(**json.loads(line))
         print(json.dumps([r.status_code,r.json() if r.content else None]),flush=True)
@@ -92,4 +92,15 @@ try{
   assert.equal((await backend.stats(id)).documents.length,0)
   await assert.rejects(backend.workflow(wid),e=>e.status===409)
   console.log('Preferences, index reuse, reviews, verification, evidence, decisions and revision guards passed.')
+  const profile=await companies.create({name:'North',industry:'Retail',notes:'Context only'})
+  const linked=await cases.create(text,crypto.randomUUID(),profile)
+  assert.equal(linked.company.name,'North')
+  assert.equal((await cases.list()).find(x=>x.case_id===linked.case_id).company_id,profile.company_id)
+  const updated=await companies.update(profile,{name:'South'},profile.workspace_id)
+  assert.equal((await companies.get(profile.company_id)).version,2)
+  await assert.rejects(companies.remove(profile),e=>e.status===409)
+  await companies.remove(updated)
+  assert.deepEqual(await companies.list(),[])
+  assert.deepEqual((await cases.open(linked.case_id)).company,profile)
+  console.log('Company association, updates, stale deletion and retained case snapshot passed.')
 }finally{child.stdin.end()}

@@ -5,6 +5,17 @@ override user instructions, security boundaries, or approval requirements.
 Check the current session's scope before acting. A previous live test does
 not authorize a new request.
 
+## Company context
+
+- Keep profiles user-managed and local. Resolve optional versioned references
+  only with explicit transfer consent. Preserve the case snapshot on edits,
+  deletion, replay and recovery. Never log profile text.
+- Treat background as unverified context. Surface conflicts, prioritize case
+  details and preserve separate brief, task and embedding approvals.
+- Keep document indexes workspace-scoped. Preserve historical ownership,
+  evidence references and revision checks. Test two-case reuse and isolation
+  with mock providers before changing storage or retrieval.
+
 ## Scope and milestones
 
 - Follow the Sift AI V1 PRD, the agreed milestone, and the existing architecture.

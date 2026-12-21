@@ -1,6 +1,9 @@
 import {useState} from 'react'
 import {Link,useSearchParams} from 'react-router-dom'
 import {Database,FileText,Upload} from 'lucide-react'
+import {companies} from '../api/cases'
+import {CompanyLibrary} from '../components/cases/Company'
+import {SpacePicker,remembered,slot} from '../components/cases/SpacePicker'
 import {useCases} from '../context/Cases'
 import {useResource} from '../hooks/useResource'
 import {backend} from '../api/workflow'
@@ -8,24 +11,10 @@ import {Button,Card,Loading,Problem} from '../components/ui'
 import {Confirm,useCommand} from '../components/ui/Actions'
 
 const valid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
-const slot='sift:workspace-ids'
-function remembered():string[]{
-  try{const ids=JSON.parse(localStorage.getItem(slot)??'[]')
-    return Array.isArray(ids)?ids.filter(id=>typeof id==='string' && valid.test(id)):[]}
-  catch{return []}
-}
-
-export function SpacePicker({id,choose,empty}:{id:string;choose:(s:string)=>void;empty:string}){
-  const {data}=useCases()
-  const ids=new Set([...remembered(),...(data??[]).map(c=>c.workspace_id),id])
-  return <label>Document workspace<select value={id} onChange={e=>choose(e.target.value)}>
-    <option value="">{empty}</option>
-    {[...ids].map(key=>key && <option key={key} value={key}>{key}</option>)}
-  </select></label>
-}
-
 function Documents({id}:{id:string}){
   const {data,error,reload}=useResource(id,backend.stats)
+  const profiles=useResource('profiles',companies.list)
+  const owner=profiles.data?.find(c=>c.workspace_id===id)
   const {data:cases}=useCases()
   const [doc,set]=useState<File>()
   const [note,notify]=useState('')
@@ -36,7 +25,7 @@ function Documents({id}:{id:string}){
   const warning=<p>Changing indexed content invalidates retrieval caches and blocks linked workflows. A new case may be required. Saved case records are retained.</p>
   const replacing=data.documents.some(d=>d.name===doc?.name)
   return <div className="stack">
-    <Card className="panel"><h2>Workspace index</h2><p>{id}</p>
+    <Card className="panel"><h2>{owner?owner.name+' · Company documents':'Workspace index'}</h2><p>{id}</p>
       <div className="metrics"><span>SQLite BM25</span><span>Revision {data.revision}</span>
         <span>Documents · {data.documents.length}</span><span>{data.hits} cache hits</span><span>{data.misses} misses</span>
         <span>Duplicate uploads · {data.duplicates}</span></div>
@@ -89,6 +78,18 @@ function Documents({id}:{id:string}){
   </div>
 }
 export function Knowledge(){
+  const [params]=useSearchParams()
+  const isCompanies=params.get('view')==='companies'
+  return <div className="stack"><h1>Knowledge Base</h1>
+    <div className="tabs">
+      <Link to="/knowledge" aria-current={!isCompanies?'page':undefined}>Document workspaces</Link>
+      <Link to="/knowledge?view=companies" aria-current={isCompanies?'page':undefined}>Companies</Link>
+    </div>
+    {isCompanies?<CompanyLibrary/>:<Workspaces/>}
+  </div>
+}
+
+function Workspaces(){
   const [params,setParams]=useSearchParams()
   const selected=params.get('id')??''
   const id=valid.test(selected)?selected:''
@@ -104,11 +105,11 @@ export function Knowledge(){
     catch{ /* The workspace URL remains usable without browser storage. */ }
   }
   return <div className="stack">
-    <div className="actions justify-between"><h1>Knowledge Base</h1>
+    <div className="actions justify-between"><h2>Document workspaces</h2>
       <Button disabled={cmd.busy} onClick={()=>cmd.run('Creating workspace…',async()=>remember((await backend.createSpace()).workspace_id))}>
         <Database size={17}/>Create workspace</Button></div>
     <Card className="panel">
-      <SpacePicker id={id} choose={select} empty="Select a workspace"/>
+      <SpacePicker all id={id} choose={select} empty="Select a workspace"/>
       <small className="mt-2">Includes linked cases and IDs remembered in this browser. Bookmark the workspace URL to reopen it elsewhere.</small>
       <details className="mt-3"><summary>Open another workspace by ID</summary>
         <form className="actions" onSubmit={e=>{e.preventDefault();if(valid.test(manual))void cmd.run('Checking workspace…',async()=>{

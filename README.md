@@ -19,6 +19,9 @@ recovery and workspace-scoped document indexes, and Gemini for reasoning.
 - **Pending live verification** includes the revised synthesis validator,
   Brave Search and the full end-to-end workflow. The last synthesis response
   failed local validation at `options[0].risk` before the validator was refined.
+- **Milestones 6A and 6B** add optional hybrid document retrieval and reusable
+  company profiles. Tests use mocked Gemini responses and local SQLite.
+  Live embeddings and company-aware reasoning still need verification.
 - **Milestone 5B** extends React discovery and approval through task review,
   agent activity, source-linked evidence and saved decisions. The browser
   workflow was tested with mocked provider responses. The office is a static illustration.
@@ -27,6 +30,42 @@ recovery and workspace-scoped document indexes, and Gemini for reasoning.
 See [setup](#setup-and-run), [offline checks](#offline-checks) and the
 [V1 PRD](docs/Multi_Agent_Decision_Platform_PRD_v1.md). The PRD describes
 the target product, including features beyond this implementation.
+
+## Reusable company context (Milestone 6B)
+
+1. Open **Knowledge Base → Companies → New company**. Enter the name and
+   any industry, product, customer, business model, priority or other notes.
+   Saving is local. Prefer a new dedicated workspace. Only select an existing
+   one if every linked case can share its documents, including future uploads.
+2. Open **Manage documents** and upload a fictional text file. Keyword
+   indexing works offline. Semantic indexing requires separate authorization.
+3. Start a case. Select the company, create one or leave it blank. Review
+   the background before authorizing Gemini discovery. The full snapshot
+   may be shared for discovery, clarification, planning and synthesis.
+   Avoid secrets. The Consultant is instructed to flag conflicts and favor
+   case details. Review the brief yourself as models can miss contradictions.
+4. Approve the brief separately and choose whether to link the snapshot's
+   document workspace. Approve individual tasks before execution. A second
+   case can reuse the same valid index, embeddings and cached queries.
+   Company notes cannot serve as evidence IDs. Retrieved passages retain
+   their source, chunk, available page and company profile version.
+5. Edit the profile and reopen the first case. Its original snapshot stays
+   fixed, including through clarification. New cases use the current version.
+   Document contents remain revision-controlled separately. Changing a
+   document can stale a workflow even when the profile stays unchanged.
+
+FastAPI provides `GET` and `POST /api/companies`, plus `GET`, full `PUT`
+and `DELETE /api/companies/{company_id}`. Send the current version in the
+update body or deletion query. Optional `company` on `POST /api/cases`
+takes `company_id`, `version` and `approve_background_transfer: true`.
+Reload on stale versions (409) or missing profiles (404).
+
+Profile deletion removes the current listing. It retains local case snapshots,
+decisions, indexes and workspace reservations for historical access. Bookmark
+the workspace link before deletion. A reserved workspace cannot be reassigned
+to another company. Previously linked cases keep access. These checks assume
+one trusted local reviewer with access to all workspaces. They provide no
+multi-user authentication or secure erasure.
 
 ## React workspace (Milestone 5B)
 

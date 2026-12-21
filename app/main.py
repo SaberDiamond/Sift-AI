@@ -14,7 +14,7 @@ from app.consultant import ConsultantAgent, InvalidPlanError
 from app.providers import GeminiProvider, ProviderError
 from app.schemas import PlanRequest, PlanResponse, TokenUsage
 from app.usage import UsageLogger, UsageLogError, estimate
-from app import workflow, documents, decision, reasoning, discovery, preferences, storage
+from app import companies, workflow, documents, decision, reasoning, discovery, preferences, storage
 from langsmith import tracing_context
 from app.tasks import Review, ReviewConflict, Verify
 
@@ -41,7 +41,7 @@ def get_runtime() -> ConsultantRuntime:
 @app.exception_handler(RequestValidationError)
 async def invalid_request(request: Request, __: RequestValidationError) -> JSONResponse:
     # FastAPI's default detail can echo the submitted case. Return no input data.
-    if (request.url.path.startswith(("/api/cases", "/api/preferences", "/api/consultant/plan"))
+    if (request.url.path.startswith(("/api/cases", "/api/preferences", "/api/consultant/plan", "/api/companies"))
             or request.url.path == "/api/workflows"):
         return JSONResponse(status_code=422, content={"error": "invalid_request"})
     if request.url.path.startswith("/api/workspaces"):
@@ -94,6 +94,36 @@ async def numerical_review(_: Request, exc: discovery.NumericalReviewRequired):
 @app.exception_handler(ReviewConflict)
 async def stale(_: Request, exc: ReviewConflict):
     return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.exception_handler(companies.MissingCompany)
+async def missing_company(_: Request, exc: companies.MissingCompany):
+    return JSONResponse(status_code=404, content={"error": "unknown_company"})
+
+
+@app.get("/api/companies")
+def list_companies() -> list[companies.Profile]:
+    return companies.profiles()
+
+
+@app.get("/api/companies/{company_id}")
+def get_company(company_id: UUID) -> companies.Profile:
+    return companies.get(company_id)
+
+
+@app.post("/api/companies", status_code=201)
+def create_company(request: companies.Create) -> companies.Profile:
+    return companies.save(request)
+
+
+@app.put("/api/companies/{company_id}")
+def edit_company(company_id: UUID, request: companies.Update) -> companies.Profile:
+    return companies.save(request, company_id)
+
+
+@app.delete("/api/companies/{company_id}", status_code=204)
+def delete_company(company_id: UUID, version: int):
+    companies.remove(company_id, version)
 
 
 @app.get("/api/preferences")
@@ -229,12 +259,13 @@ def generate_plan(case, runtime):
 def start_workflow(request: discovery.PlanInput, runtime: ConsultantRuntime = Depends(get_runtime),
                    workspace_id: UUID | None = None):
     workspace = str(workspace_id) if workspace_id else None
+    case = discovery.approved(request, runtime.model)
+    companies.validate_workspace(case, workspace)
     if workspace:
         documents.stats(workspace)
     proposal = propose_plan(request, runtime)
     if isinstance(proposal, JSONResponse):
         return proposal
-    case = discovery.approved(request, runtime.model)
     return workflow.start(proposal, workspace, case) | {"proposal": proposal}
 
 

@@ -4,20 +4,23 @@ import {finalReview} from '../../api/workflow'
 import {roles,human,type Task,type Workflow,type Proposal,type Review} from '../../types/workflow'
 import {Badge,Button,Card} from '../ui'
 import {Confirm,Lines} from '../ui/Actions'
-import {SpacePicker} from '../../pages/Knowledge'
+import type {Company} from '../../types/cases'
+import {SpacePicker} from '../cases/SpacePicker'
 import {Assignment} from './Assignment'
 import {Passage,Findings} from './Findings'
 
-export function RequestPlan({locked,start,saved}:{locked:boolean;start:(id:string)=>void;saved:boolean}){
-  const [id,choose]=useState('')
+export function RequestPlan({locked,start,saved,company}:{company?:Company;locked:boolean;start:(id:string)=>void;saved:boolean}){
+  const [id,choose]=useState(company?.workspace_id??'')
   return <Card className="panel stack">
     <h2>{saved?'Connect the saved proposal':'Plan the investigation'}</h2>
-    <SpacePicker id={id} choose={choose} empty="No documents or customer feedback"/>
+    {company?<label><input type="checkbox" checked={!!id} onChange={e=>choose(e.target.checked?company.workspace_id:'')}/>
+      Link {company.name} documents · profile v{company.version}
+      <small>{company.workspace_id}</small></label>:<SpacePicker id={id} choose={choose} empty="No documents or customer feedback"/>}
     <small>Choose before planning. Document retrieval and feedback require a workspace, even for typed records. This link is permanent for the plan.</small>
     <div className="actions">
       <Confirm label={saved?'Open saved proposal':'Request investigation plan'} title="Create this workflow?" disabled={locked}
         accept={saved?'Use saved plan':'Authorize planning'} run={()=>start(id)}>
-        <p>The approved brief and preferences may be sent to Google Gemini for planning and consume quota. Saved proposals are reused. No specialist will run yet.</p>
+        <p>The approved brief, any company background and preferences may be sent to Google Gemini for planning and consume quota. Saved proposals are reused. No specialist will run yet.</p>
         <strong>{id || 'No document workspace selected'}</strong>
       </Confirm>
       <Link className="link" to="/knowledge">Manage workspaces</Link>

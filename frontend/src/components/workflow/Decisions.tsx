@@ -131,7 +131,7 @@ export function Decisions({pool,w,history,locked,compare,reason}:Props){
         <Button className="secondary" disabled={locked} onClick={()=>edit(true)}>Compare locally</Button>
         <Confirm label="Consultant synthesis" disabled={locked} title="Authorize evidence synthesis?" accept="Authorize synthesis" prevent={transfer&&!feedback} onCancel={()=>{consent(false);pick([])}}
           run={()=>{reason(tasks,feedback);consent(false);pick([])}} >
-          <p>Google Gemini may receive planning context, preferences, the evidence catalog including document passages, and selected interpretations. Up to {1+tasks.length} {tasks.length?'generations':'generation'} can consume quota. Cached results may be reused.</p>
+          <p>Google Gemini may receive planning context, any company background, preferences, the evidence catalog including document passages, and selected interpretations. Up to {1+tasks.length} {tasks.length?'generations':'generation'} can consume quota. Cached results may be reused.</p>
           {eligible.length>0 && <h3>Optional specialist interpretation · up to three</h3>}
           {eligible.map(t=><label className="item block" key={t.task_id}>
             <input type="checkbox" checked={tasks.includes(t.task_id)} disabled={!tasks.includes(t.task_id)&&tasks.length===3}

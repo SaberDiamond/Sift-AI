@@ -5,7 +5,7 @@ import json
 from pydantic import ValidationError
 
 from app.consultant_instructions import INSTRUCTION
-from app import decision
+from app import companies, decision
 from app.reasoning_contracts import CONSULTANT, Strategy
 from app.insights import InsightResult
 from app.providers import PlanProvider
@@ -71,6 +71,7 @@ class ConsultantAgent:
         payload = dict(brief=brief, preferences={
             agent: settings for agent, settings in case["settings"]["effective"].items()
             if any(settings.values())})
+        payload.update(companies.context(case.get("company")))
         result = self.provider.generate(
             instruction=INSTRUCTION, case_json=json.dumps(payload)
         )

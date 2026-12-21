@@ -37,6 +37,10 @@ def store():
             case_id TEXT PRIMARY KEY, title TEXT, status TEXT, version INTEGER,
             workflow_id TEXT UNIQUE, workspace_id TEXT, workflow_version INTEGER,
             workflow_status TEXT, created_at TEXT, updated_at TEXT);
+        CREATE TABLE IF NOT EXISTS companies(id TEXT PRIMARY KEY, version INTEGER, body TEXT);
+        CREATE TABLE IF NOT EXISTS company_spaces(workspace_id TEXT PRIMARY KEY, company_id TEXT);
+        CREATE TABLE IF NOT EXISTS case_companies(
+            case_id TEXT PRIMARY KEY, company_id TEXT, company_name TEXT, company_version INTEGER);
         CREATE TABLE IF NOT EXISTS results(
             key TEXT PRIMARY KEY, owner TEXT, stage TEXT, body TEXT, updated_at TEXT, instance TEXT);
         CREATE TABLE IF NOT EXISTS decisions(
@@ -59,6 +63,9 @@ def index_state(db, graph, tid, state):
             title=excluded.title,status=excluded.status,version=excluded.version,
             updated_at=excluded.updated_at""",
             (tid, state["brief"]["problem"][:150], state["status"], state["version"], stamp, stamp))
+        if company := state.get("company"):
+            db.execute("INSERT OR IGNORE INTO case_companies VALUES(?,?,?,?)",
+                       (tid, company["company_id"], company["name"], company["version"]))
     else:
         tasks = state["tasks"]
         status = ("finished" if state["finished"] else
@@ -146,7 +153,7 @@ class SQLiteSaver(BaseCheckpointSaver):
 def cases():
     with store() as db:
         db.row_factory = sqlite3.Row
-        rows = db.execute("""SELECT cases.*,
+        rows = db.execute("""SELECT cases.*, cc.company_id, cc.company_name, cc.company_version,
             EXISTS(SELECT 1 FROM results WHERE (owner=cases.case_id OR owner=cases.workflow_id)
                    AND body IS NULL AND instance != ?) AS interrupted,
             EXISTS(SELECT 1 FROM results WHERE (owner=cases.case_id OR owner=cases.workflow_id)
@@ -155,7 +162,7 @@ def cases():
              ORDER BY created_at DESC LIMIT 1) AS decision_id,
             EXISTS(SELECT 1 FROM results WHERE owner=cases.case_id AND stage='planning'
                    AND body IS NOT NULL) AS has_plan
-            FROM cases ORDER BY updated_at DESC""", (INSTANCE,))
+            FROM cases LEFT JOIN case_companies cc USING(case_id) ORDER BY updated_at DESC""", (INSTANCE,))
         return [dict(row) | {k: bool(row[k]) for k in ("has_plan", "has_pending", "interrupted")}
                 for row in rows]
 

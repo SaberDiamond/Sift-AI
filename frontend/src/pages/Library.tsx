@@ -11,14 +11,14 @@ function Row({item}:{item:Summary}) {
   return <Link className="case-row" to={'/workspace/'+item.case_id}>
     <span className="tile"><Files size={20}/></span>
     <div className="min-w-0 flex-1"><h3 className="truncate">{item.title}</h3>
-      <small>Updated {new Date(item.updated_at).toLocaleString(undefined,{dateStyle:'medium', timeStyle:'short'})}</small></div>
+      <small>{item.company_name && item.company_name+' · '}Updated {new Date(item.updated_at).toLocaleString(undefined,{dateStyle:'medium', timeStyle:'short'})}</small></div>
     <Badge tone={stage==='Approved'?'green':item.interrupted?'amber':''}>{stage}</Badge>
     <ChevronRight size={17}/></Link>
 }
 export function Library({recent=false}:{recent?:boolean}){
   const {data,error,reload}=useCases()
   const [filter,set]=useState('')
-  const rows=recent?data?.slice(0,4):data?.filter(c=>c.title.toLowerCase().includes(filter.trim().toLowerCase()))
+  const rows=recent?data?.slice(0,4):data?.filter(c=>(c.title+' '+(c.company_name??'')).toLowerCase().includes(filter.trim().toLowerCase()))
   return <section>
     <div className="flex items-center justify-between gap-3 mb-5">
       {recent?<><h2>Recent cases</h2><Link className="link" to="/cases">View all cases <ArrowRight size={16}/></Link></>:

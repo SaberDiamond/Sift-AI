@@ -11,7 +11,7 @@ from langsmith import tracing_context
 from app.schemas import PlanResponse
 from app.tasks import Review, ReviewConflict, Task, Verify, apply_review, execute, proposals, verify_number
 from app.research import SearchBudget
-from app import documents, insights, preferences, storage
+from app import companies, documents, insights, preferences, storage
 from app.consultant import ConsultantAgent
 
 
@@ -167,6 +167,10 @@ def start(proposal: PlanResponse, workspace: str | None, case: dict) -> dict:
         brief = case["brief"]
         planning = proposal.plan.model_dump(include={
             "summary", "risks", "evidence_needs", "clarifying_questions"})
+        if case.get("company"):
+            planning.update(companies.context(case["company"]))
+            if workspace:
+                planning["company_document_version"] = case["company"]["version"]
         planning.update(objectives=[brief["primary_objective"], *brief["secondary_objectives"]],
                         constraints=brief["constraints"], success_criteria=brief["success_criteria"],
                         assumptions=list(dict.fromkeys(brief["assumptions"] + proposal.plan.assumptions)))

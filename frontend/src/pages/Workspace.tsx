@@ -6,12 +6,13 @@ import {BriefPanel} from '../components/cases/Brief'
 import {Badge, Button, Card, Dialog, Loading, Problem} from '../components/ui'
 import {useCases} from '../context/Cases'
 import {useResource} from '../hooks/useResource'
-import type {Activity, CaseView} from '../types/cases'
+import {ProfileChoice,Snapshot} from '../components/cases/Company'
+import type {Activity, CaseView, Company} from '../types/cases'
 import {ActivityView} from '../components/workflow/Findings'
 import {CaseDesk} from './CaseDesk'
 import {labels} from './Library'
 
-function Composer({start=false,disabled,send}:{start?:boolean;disabled:boolean;send:(s:string)=>void}){
+function Composer({start=false,disabled,send,company}:{company?:Company;start?:boolean;disabled:boolean;send:(s:string)=>void}){
   const [text,set]=useState('')
   const [confirm,setConfirm]=useState(false)
   const min=start?20:1
@@ -25,6 +26,7 @@ function Composer({start=false,disabled,send}:{start?:boolean;disabled:boolean;s
       <Button type="submit" disabled={!valid}>{start?'Start discovery':'Send reply'}<ArrowUp size={16}/></Button>
     </div>
     {confirm && <Dialog close={()=>setConfirm(false)} title="Authorize discovery?">
+      {company && <p>Authorize sharing the full saved background of {company.name} (v{company.version}) with Gemini for this case. Documents require separate approvals.</p>}
       <p>Google Gemini will receive your case context, instructions and input. This may consume quota. Exclude sensitive information.</p>
       <div className="actions justify-end"><Button className="secondary" onClick={()=>setConfirm(false)}>Cancel</Button>
         <Button disabled={!valid} onClick={()=>{setConfirm(false);send(text.trim())}}>Authorize and send</Button></div>
@@ -59,6 +61,7 @@ function useAction(){
 
 function Start(){
   const navigate=useNavigate()
+  const [company,choose]=useState<Company>()
   const {run,error,busy}=useAction()
   const {select}=useCases()
   useEffect(()=>select(''),[select])
@@ -67,9 +70,10 @@ function Start(){
     <h1>What problem are you solving?</h1>
     <p>Describe your case to the Consultant. You’ll review the brief before planning begins.</p>
     <Card className="panel">
-      <Composer start disabled={busy} send={text=>run('Preparing your brief…',async()=>{
-        const attempt=await submission(text,sessionStorage)
-        const c=await cases.create(text,attempt.key)
+      <ProfileChoice company={company} choose={choose}/>
+      <Composer start company={company} disabled={busy} send={text=>run('Preparing your brief…',async()=>{
+        const attempt=await submission(text,sessionStorage,company)
+        const c=await cases.create(text,attempt.key,company)
         attempt.complete()
         return c
       },c=>navigate('/workspace/'+c.case_id,{replace:true}))}/>
@@ -107,6 +111,7 @@ function Review({current,reload}:{current:CaseView;reload:()=>void}){
       <Badge>{labels[c.status]}</Badge><small>Version {c.version}</small></div>
     {error && <Problem error={error} retry={reload}/>}
     {pending.length>0 && <div className="notice mb-4">An operation is {pending.some(o=>o.status==='interrupted')?'interrupted':'pending'}. No request was replayed. <button className="link" onClick={reload}>Check status</button></div>}
+    {c.company && <Snapshot company={c.company}/>}
     <div className="review-grid">
       <Card className="panel">
         <h2 className="flex items-center gap-3"><span className="tile"><Sparkles size={19}/></span>Consultant</h2>
@@ -115,7 +120,7 @@ function Review({current,reload}:{current:CaseView;reload:()=>void}){
           {!c.questions.length && <p>Your brief is ready for review. Add context here or edit it directly.</p>}
           {c.questions.map(q=><div className="question" key={q.question}><h3>{q.question}</h3>
             <p>If unanswered · {q.fallback}</p></div>)}
-          <Composer key={c.version} disabled={locked} send={reply=>run('Updating the brief…',()=>cases.answer(c,reply),next=>{
+          <Composer company={c.company} key={c.version} disabled={locked} send={reply=>run('Updating the brief…',()=>cases.answer(c,reply),next=>{
             record([...history,{questions:c.questions.map(q=>q.question),reply}])
             done(next)
           })}/>

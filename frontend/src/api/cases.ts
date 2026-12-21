@@ -1,4 +1,4 @@
-import type {Activity, Brief, CaseView, Summary} from '../types/cases.ts'
+import type {Activity, Brief, CaseView, Summary, Company, Background} from '../types/cases.ts'
 
 export class RequestError extends Error {
   status: number
@@ -26,7 +26,8 @@ export async function api<T>(path: string, method = 'GET', data?: unknown, key?:
     })
     if (!response.ok) {
       const result = await response.json().catch(() => null)
-      const safe = ['Workspace changed. Start a new workflow for current evidence.',
+      const safe = ['Workspace belongs to another company.', 'Company profile changed. Reload before continuing.',
+        'Select the workspace from the company snapshot.', 'Start a linked company case to use this workspace.','Workspace changed. Start a new workflow for current evidence.',
         'Number must appear verbatim in the selected excerpt.', 'Approve dependencies first or revise the inputs.',
         'Missing eligible sources or explicit feedback transfer approval.', 'Workflow model changed. Start a new case.']
       const failure = new RequestError(response.status, result?.error)
@@ -45,11 +46,21 @@ function request<T>(path:string, method?:string, data?:unknown, key?:string) {
 }
 
 const path = (id: string) => '/' + encodeURIComponent(id)
+export const companies = {
+  list:()=>api<Company[]>('/companies'),
+  get:(id:string)=>api<Company>('/companies'+path(id)),
+  create:(fields:Background,workspace_id?:string)=>api<Company>('/companies','POST',{...fields,workspace_id}),
+  update:(c:Company,fields:Background,workspace_id:string)=>api<Company>('/companies'+path(c.company_id),
+    'PUT',{...fields,workspace_id,version:c.version}),
+  remove:(c:Company)=>api<void>('/companies'+path(c.company_id)+'?version='+c.version,'DELETE'),
+}
 export const cases = {
   list: () => request<Summary[]>(''),
   open: (id:string) => request<CaseView>(path(id)),
   activity: (id:string) => request<Activity>(path(id)+'/activity'),
-  create: (description:string, key:string) => request<CaseView>('', 'POST', {case:description.trim()}, key),
+  create: (description:string, key:string, profile?:Company) => request<CaseView>('', 'POST', {
+    case:description.trim(), company:profile?{company_id:profile.company_id,version:profile.version,approve_background_transfer:true}:undefined,
+  }, key),
   answer: (c:CaseView, answer:string) =>
     request<CaseView>(path(c.case_id)+'/answers','POST',{version:c.version,answer:answer.trim()}),
   edit: (c:CaseView, brief:Brief) =>
@@ -70,8 +81,8 @@ export function canApprove(c:CaseView, assumptions:boolean, numbers:boolean) {
 }
 
 // Retain the retry key for the same submission across reloads without saving any case text.
-export async function submission(description:string, storage: Storage) {
-  const bytes = new TextEncoder().encode(description.trim())
+export async function submission(description:string, storage: Storage, profile?:Company) {
+  const bytes = new TextEncoder().encode(profile?JSON.stringify([profile.company_id,profile.version,description.trim()]):description.trim())
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)).join('-')
   const slot = 'sift:create:' + hash
   const key = storage.getItem(slot) || crypto.randomUUID()
