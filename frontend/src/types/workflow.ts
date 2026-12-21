@@ -20,7 +20,7 @@ export type RecordInput={record_id:string;kind:'survey'|'ticket'|'interview'|'re
 export interface Assignments {
   calculation?:{capability:'data';operation:'sum'|'mean'|'ratio'|'roi_percent';inputs:(number|{task_id:string})[]}
   research?:{capability:'research';query:string;source_limit:number;metric?:string;document_task?:string}
-  document?:{capability:'document';query:string;limit:number;metric?:string;refresh?:boolean}
+  document?:{capability:'document';query:string;limit:number;metric?:string;refresh?:boolean;hybrid?:boolean}
   insights?:{capability:'customer_insights';dataset?:string;records:RecordInput[];document_task?:string;retain_unmatched:boolean}
 }
 export type Review = {action:'revise';expected_output:string} & Assignments |
@@ -34,7 +34,7 @@ export interface Task extends Assignments {
   approved:boolean; capability:Agent|'review_only'; duration_ms:number|null; tool_invocations:number
   cache_hit:boolean|null; model_calls:number;input_tokens:number;output_tokens:number
   value:number|null; verification:'pending'|'human_verified'|'declined'|null; source_index:number|null;error:string|null
-  result?:{findings?:Finding[];summary?:string;themes?:{topic:string;record_count:number|null;mixed_signals:boolean
+  result?:{retrieval_mode?:string;fallback_reason?:string;embedding_requests?:number;findings?:Finding[];summary?:string;themes?:{topic:string;record_count:number|null;mixed_signals:boolean
     evidence:{source:string;origin:string;reference:string;excerpt:string}[]}[]}
 }
 export interface Workflow {
@@ -71,5 +71,8 @@ export interface Saved {
 }
 export interface Stats {
   revision:number;indexed:number;duplicates:number;hits:number;misses:number
-  documents:{name:string;digest:string;indexed_at:string}[]
+  embedding_model:string;embedding_dimensions:number;pending_chunks:number;batch_limit:number
+  embedding_usage:Record<string,{requests:number;inputs:number;failures:number;status:string;profile:string}>
+  last_search?:{mode:string;reason?:string}
+  documents:{name:string;digest:string;indexed_at:string;chunks:number;embedded:number}[]
 }

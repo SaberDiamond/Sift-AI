@@ -58,6 +58,8 @@ function ReviewButtons({task:t,w,locked,submit}:{task:Task;w:Workflow;locked:boo
         run={()=>submit({action})}>
         <p>{t.title} · This review cannot be undone.</p>
         {last?<Lines title="Approved work starts immediately" items={run.map(x=>x.task_id+' · '+x.title)}/>:<p>Work starts after the final task review.</p>}
+        {(last?run:action==='approve'?[t]:[]).map(x=>x.document?.hybrid && <p className="notice" key={x.task_id}>
+          Gemini query embedding · {x.document.query} · up to one external request for this task. Confirm permission to share the query.</p>)}
         {(last?run:action==='approve'?[t]:[]).map(x=>x.research && <p className="notice" key={x.task_id}>
           External Brave Search · {x.research.query} · may consume quota. Confirm the query is public.</p>)}
       </Confirm>
@@ -89,7 +91,7 @@ export function Plan({w,proposal,locked,submit}:{w:Workflow;proposal:Proposal;lo
         <details><summary>Proposed steps</summary><Lines title="Approach" items={p.workstreams[i].proposed_steps}/></details>
         <dl><dt>{roles[t.capability][0]}</dt><dd>{t.expected_output}</dd>
           <dt>Dependencies</dt><dd>{t.dependencies.join(', ')||'None'}</dd>
-          {source && <><dt>{t.research?'Public search':'Local retrieval'}</dt><dd>{source.query} · limit {t.research?.source_limit??t.document?.limit} {source.metric && ' · '+source.metric}</dd></>}
+          {source && <><dt>{t.research?'Public search':t.document?.hybrid?'Hybrid retrieval requested':'Local keyword retrieval'}</dt><dd>{source.query} · limit {t.research?.source_limit??t.document?.limit} {source.metric && ' · '+source.metric}</dd></>}
           {t.calculation && <><dt>Calculation</dt><dd>{human(t.calculation.operation)} ({t.calculation.inputs.map(v=>typeof v==='number'?v:v.task_id).join(', ')})</dd></>}
           {t.insights && <><dt>Customer input</dt><dd>{t.insights.dataset} · {t.insights.records.length} records · retain unmatched: {t.insights.retain_unmatched?'yes':'no'}</dd></>}
         </dl>

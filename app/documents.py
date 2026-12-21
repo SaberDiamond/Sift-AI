@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 
 from pydantic import Field, field_validator
 
+from app import embeddings
 from app.config import REPOSITORY_ROOT
 from app.schemas import ShortText, StrictModel
 
@@ -28,11 +29,17 @@ class DocumentError(Exception):
     """Safe error messages only."""
 
 
+class IndexApproval(StrictModel):
+    revision: int = Field(strict=True, ge=0)
+    approve_document_transfer: bool = Field(strict=True)
+
+
 class Retrieval(StrictModel):
     capability: Literal["document"]
     query: ShortText = Field(max_length=300)
     limit: int = Field(default=3, strict=True, ge=1, le=5)
     metric: ShortText | None = None
+    hybrid: bool = Field(default=False, strict=True)
     refresh: bool = Field(default=False, strict=True)
 
     @field_validator("query")
@@ -55,8 +62,11 @@ class DocumentResult(StrictModel):
     findings: list[Passage]
     cache_hit: bool
     duration_ms: float
-    embedding_requests: Literal[0] = 0
-    embedding_tokens: Literal[0] = 0
+    retrieval_mode: Literal["hybrid", "keyword"] = "keyword"
+    fallback_reason: str | None = None
+    embedding_requests: int = 0
+    embedding_tokens: int | None = 0
+    embedding_profile: str | None = None
 
 
 def terms(query):
@@ -88,6 +98,7 @@ def database(workspace, *, create=False):
                 db.execute("INSERT INTO stats VALUES(0,0,0,0,0,0,?)", (INDEX,))
             if db.execute("SELECT settings FROM stats").fetchone()[0] != INDEX:
                 raise DocumentError("Index settings changed. Re-upload into a new workspace.")
+            embeddings.migrate(db)
             yield db
 
 
@@ -99,10 +110,7 @@ def create_workspace():
 
 def stats(workspace):
     with database(workspace) as db:
-        return dict(db.execute("SELECT * FROM stats").fetchone()) | {
-            "embedding_requests": 0, "embedding_tokens": 0,
-            "documents": [dict(row) for row in db.execute("SELECT * FROM files ORDER BY name")],
-        }
+        return dict(db.execute("SELECT * FROM stats").fetchone()) | embeddings.diagnostics(db)
 
 
 def validate_name(name):
@@ -144,6 +152,7 @@ def extract(name, raw):
 
 def invalidate(db):
     db.execute("DELETE FROM chunks WHERE digest NOT IN (SELECT digest FROM files)")
+    embeddings.invalidate(db)
     db.execute("DELETE FROM cache")
     db.execute("UPDATE stats SET revision=revision+1")
 
@@ -185,7 +194,9 @@ def remove(workspace, name):
 def retrieve(workspace, spec: Retrieval):
     start = perf_counter()
     tokens = terms(spec.query)
-    key = json.dumps([INDEX, tokens, spec.limit])
+    profile = embeddings.profile() if spec.hybrid else None
+    key = json.dumps([INDEX, "rrf-v1", profile, embeddings.digest(spec.query) if spec.hybrid else tokens, spec.limit])
+    reason, calls = None, 0
     with database(workspace) as db:
         cached = None if spec.refresh else db.execute(
             "SELECT findings FROM cache WHERE key=?", (key,)).fetchone()
@@ -193,16 +204,26 @@ def retrieve(workspace, spec: Retrieval):
             findings = json.loads(cached[0])
         else:
             expression = " OR ".join(f'"{word}"' for word in tokens)
-            rows = db.execute("""
+            rows = list(db.execute("""
                 SELECT (SELECT min(name) FROM files WHERE files.digest=chunks.digest) AS document,
                        digest, page, offset, body FROM chunks WHERE chunks MATCH ?
                 ORDER BY rank, digest, page, offset LIMIT ?
-            """, (expression, spec.limit))
+            """, (expression, 50)))
+            semantic = []
+            if spec.hybrid:
+                semantic, reason, calls = embeddings.semantic(db, spec.query)
+            rows = embeddings.fuse(rows, semantic, spec.query if spec.hybrid else "", spec.limit)
             findings = [dict(document=r["document"], sha256=r["digest"], page=r["page"],
                              chunk_id=f'{r["digest"]}:{r["page"] or 0}:{r["offset"]}',
                              evidence=r["body"]) for r in rows]
-            db.execute("INSERT OR REPLACE INTO cache VALUES(?,?)", (key, json.dumps(findings)))
+            if not reason:
+                db.execute("INSERT OR REPLACE INTO cache VALUES(?,?)", (key, json.dumps(findings)))
+        mode = "hybrid" if spec.hybrid and not reason else "keyword"
+        db.execute("DELETE FROM last_search")
+        db.execute("INSERT INTO last_search VALUES(?,?)", (mode, reason))
         elapsed = round((perf_counter() - start) * 1000, 3)
         db.execute("UPDATE stats SET hits=hits+?, misses=misses+?, retrieval_ms=retrieval_ms+?",
                    (int(bool(cached)), int(not cached), elapsed))
-        return DocumentResult(findings=findings, cache_hit=bool(cached), duration_ms=elapsed)
+        return DocumentResult(findings=findings, cache_hit=bool(cached), duration_ms=elapsed,
+                              retrieval_mode=mode, fallback_reason=reason, embedding_requests=calls,
+                              embedding_tokens=None if calls else 0, embedding_profile=profile)

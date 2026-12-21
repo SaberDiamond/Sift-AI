@@ -463,6 +463,38 @@ ID when the cases are allowed to share the entire corpus. IDs are randomly
 generated. Keep them private. This is a trusted single-user local application,
 with no login or multi-user access controls. Bind it to localhost only.
 
+### Optional hybrid retrieval (Milestone 6A)
+
+Upload stays local. In Knowledge Base, **Index next batch** authorizes one
+Gemini request for up to 32 unique pending passages. The endpoint is
+`POST /api/workspaces/{workspace_id}/embeddings` with the displayed integer
+`revision` and `approve_document_transfer: true`. Repeat explicitly for large
+indexes. Only authorize a workspace whose entire contents can be shared.
+The server uses the existing Gemini key and the [Gemini Embedding 2
+search prefixes](https://ai.google.dev/gemini-api/docs/embeddings#task-types).
+Document and query vectors occupy separate namespaces in workspace SQLite.
+The profile in `app/embeddings.py` pins the model, 768 dimensions and prefix
+version. Changing it requires explicit reindexing. No vectors are shared
+across workspaces. The original FTS5 tables and passage IDs remain intact.
+
+Enable `hybrid: true` on a document assignment to authorize embedding
+its query on execution. A complete index is required. The local scan keeps
+up to 50 cosine neighbors at or above 0.55, a heuristic relevance filter.
+Reciprocal rank fusion adds 1/(60 + rank) across BM25 and semantic lists,
+prioritizing exact phrases and breaking ties in keyword order. Identical
+passage text is returned once. Semantic similarity does not verify claims.
+A cached query vector survives a result-limit change. Changing documents
+clears query and result caches and prunes unused passage vectors.
+The scan is linear and intended for modest local collections.
+
+The UI reports the actual search mode, incomplete indexing and sanitized
+failure reasons. Incomplete or failed semantic retrieval uses keywords.
+No paid operation retries automatically. Usage tracks attempts, input counts
+and failures separately for documents and queries. Token totals are unknown
+when the SDK supplies no counts. Embeddings and cached content are sensitive
+local data. Verification used mocked vectors and intercepted SDK transport,
+so the threshold and provider behavior still need live evaluation.
+
 ### Upload and reuse
 
 1. `POST /api/workspaces` returns a new `workspace_id`. No Gemini call is involved.
@@ -476,7 +508,7 @@ with no login or multi-user access controls. Bind it to localhost only.
    name. Chunks are removed once the last same-content alias is gone.
 
 `app/documents.py` uses a Git-ignored SQLite database per workspace in
-`.sift-data/`. No separate server, embedding model or cloud index is needed.
+`.sift-data/`. Keyword retrieval requires no separate server or cloud index.
 The installed Python must support FTS5. PDF extraction uses pypdf 7.4.2.
 Each upload is SHA-256 checked before
 extraction. The index stores normalized text, not original file bytes. Text is
@@ -490,7 +522,7 @@ It returns one to five passages (default three). Normalized terms, index version
 and result limit identify a cached set of source-linked findings. Reordered terms
 are equivalent under this OR search. Set `refresh: true` in a document task to
 rerun retrieval. The cache stores excerpts, not generated conclusions or human
-verification decisions. Indexing and retrieval use zero embeddings and LLM calls.
+verification decisions. Local upload and keyword retrieval make no model calls.
 The original Consultant call is still required to start a workflow.
 
 Adding, replacing or removing a name clears the workspace retrieval cache
@@ -533,7 +565,7 @@ against the original task's findings without adding an agent conversation.
 
 - UTF-8 TXT, MD and Markdown, and text-bearing PDFs. Maximum 5 MiB, 100 PDF
   pages and one million normalized characters per file. No OCR, encrypted PDFs,
-  table reconstruction or semantic matching. A missing keyword can miss a synonym.
+  or table reconstruction. Keyword-only retrieval may miss synonyms.
 - File contents and excerpts are untrusted data. No embedded instructions,
   links or scripts are run. Parsing is local and not isolated in a separate
   security sandbox. File limits do not guarantee a bound on PDF decompression.

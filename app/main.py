@@ -316,6 +316,16 @@ def create_workspace():
     return {"workspace_id": documents.create_workspace()}
 
 
+@app.post("/api/workspaces/{workspace_id}/embeddings")
+def index_embeddings(workspace_id: UUID, approval: documents.IndexApproval):
+    if not approval.approve_document_transfer:
+        raise HTTPException(422, "Explicit document transfer approval required")
+    with workflow.workflow_lock, documents.database(str(workspace_id)) as db:
+        if db.execute("SELECT revision FROM stats").fetchone()[0] != approval.revision:
+            raise HTTPException(409, "Refresh the document workspace before indexing.")
+        return documents.embeddings.index(db)
+
+
 @app.get("/api/workspaces/{workspace_id}")
 def workspace_stats(workspace_id: UUID):
     return documents.stats(workspace_id)

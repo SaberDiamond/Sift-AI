@@ -12,6 +12,8 @@ export function Passage({finding:f}:{finding:Finding}){
 
 export function Findings({task:t}:{task:Task}){
   return <>
+    {t.result?.retrieval_mode && <small>Retrieval · {t.result.retrieval_mode} · Embedding requests {t.result.embedding_requests}
+      {t.result.fallback_reason && ' · Fallback: '+human(t.result.fallback_reason)}</small>}
     {t.error && <div className="notice">{human(t.error)}</div>}
     {t.value!=null && <p>{t.verification==='human_verified'?'Human-verified number':'Calculated value'} · <strong>{t.value}</strong></p>}
     {t.result?.summary && <p>{t.result.summary}</p>}

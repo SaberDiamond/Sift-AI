@@ -40,6 +40,23 @@ function Documents({id}:{id:string}){
       <div className="metrics"><span>SQLite BM25</span><span>Revision {data.revision}</span>
         <span>Documents · {data.documents.length}</span><span>{data.hits} cache hits</span><span>{data.misses} misses</span>
         <span>Duplicate uploads · {data.duplicates}</span></div>
+      <div className="item">
+        <h3>Semantic index · {data.pending_chunks?'Pending':data.documents.length?'Ready':'Empty'}</h3>
+        <small>{data.embedding_model} · {data.embedding_dimensions} dimensions · {data.pending_chunks} distinct chunks pending</small>
+        {Object.entries(data.embedding_usage).map(([kind,u])=><small key={kind}>
+          {kind} · {u.requests} requests · {u.inputs} inputs · {u.failures} failures · last attempt {u.status.replaceAll('_',' ')}
+        </small>)}
+        <p>{data.last_search?'Last retrieval · '+data.last_search.mode+(data.last_search.reason?' fallback · '+data.last_search.reason.replaceAll('_',' '):''):
+          'Keyword search is local. Hybrid search requires a complete index and approval on the task.'}</p>
+        {data.pending_chunks>0 && <Confirm label="Index next batch" title="Send document passages to Gemini?" disabled={cmd.busy}
+          accept="Authorize indexing" run={()=>cmd.run('Indexing semantic batch…',async()=>{
+            const result=await backend.index(id,data.revision)
+            notify(result.error?'Indexing failed · '+result.error.replaceAll('_',' ')+'. Keyword search remains available.':result.indexed+' embeddings stored locally.')
+            reload()
+          })}>
+          <p>Up to {Math.min(data.pending_chunks,data.batch_limit)} pending passages from this workspace will be sent to Google Gemini in one request. This may include private information and consume quota. Only proceed with permission to share all pending documents.</p>
+        </Confirm>}
+      </div>
       {linked.length>0 && <div className="notice mt-4">{warning}Linked cases
         {linked.map(c=><Link className="block underline" key={c.case_id} to={'/workspace/'+c.case_id+'?view=evidence'}>{c.title}</Link>)}</div>}
       <p>PDF, TXT or Markdown · up to 5 MiB. Indexing runs locally. Retrieve passages through an approved document task.</p>
@@ -63,7 +80,7 @@ function Documents({id}:{id:string}){
     <Card className="panel"><h2>Indexed documents</h2>
       {!data.documents.length && <p>No documents in this workspace.</p>}
       {data.documents.map(d=><div key={d.name} className="item actions">
-        <FileText size={19}/><div className="flex-1 min-w-32">{d.name}<small>Indexed {new Date(d.indexed_at).toLocaleString()}</small></div>
+        <FileText size={19}/><div className="flex-1 min-w-32">{d.name}<small>Indexed {new Date(d.indexed_at).toLocaleString()} · Semantic {d.embedded}/{d.chunks} chunks</small></div>
         <Confirm label="Remove" style="secondary danger" title="Remove from this index?" accept="Remove document"
           disabled={cmd.busy} run={()=>cmd.run('Removing document…',async()=>{
             await backend.remove(id,d.name);notify('Removed '+d.name);reload()

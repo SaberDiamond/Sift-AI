@@ -220,6 +220,7 @@ def inspect_or_review(workflow_id: str, review: Review | Verify | None = None) -
                     storage.log(workflow_id, "task", task_id=task["task_id"], agent=task["capability"],
                                 outcome=task["status"], action=review.action if task["task_id"] == review.task_id else None,
                                 version=state["version"], duration_ms=task["duration_ms"] if ran else None,
+                                embedding_requests=(task["result"] or {}).get("embedding_requests") if ran else None,
                                 error=task["error"], model_calls=0, tool_invocations=task["tool_invocations"] if ran else 0,
                                 cache_hit=task["cache_hit"] if ran else None)
         return snapshot(workflow_id, state)

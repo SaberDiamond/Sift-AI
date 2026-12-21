@@ -6,6 +6,7 @@ export function Assignment({task:t,w,close,submit}:{task:Task;w:Workflow;close:(
   const f=t.insights
   const source=t.document||t.research
   const [kind,setKind]=useState(t.capability==='review_only'?'data':t.capability)
+  const [hybrid,semantic]=useState(t.document?.hybrid??false)
   const [query,setQuery]=useState(source?.query??'')
   const [metric,setMetric]=useState(source?.metric??'')
   const [count,setCount]=useState(t.document?.limit??t.research?.source_limit??2)
@@ -37,7 +38,7 @@ export function Assignment({task:t,w,close,submit}:{task:Task;w:Workflow;close:(
     }else{
       if(!query.trim())return warn('Enter a query.')
       const common={query:query.trim(),metric:metric.trim()||undefined}
-      if(kind==='document')submit({...base,document:{capability:kind,...common,limit:count}})
+      if(kind==='document')submit({...base,document:{capability:kind,...common,limit:count,hybrid}})
       else submit({...base,research:{capability:'research',...common,source_limit:count,document_task:doc||undefined}})
     }
   }
@@ -53,6 +54,8 @@ export function Assignment({task:t,w,close,submit}:{task:Task;w:Workflow;close:(
           <option value="roi_percent">ROI % (benefit, cost)</option></select></label>
         <label>Inputs<input required value={inputs} placeholder="Example: t1, 120" onChange={e=>setInputs(e.target.value)}/></label>
         <small>Comma-separated numbers are assumptions. Eligible task IDs: {numbers.map(t=>t.task_id).join(', ')||'none'}.</small></>}
+      {kind==='document' && <label><input type="checkbox" checked={hybrid} onChange={e=>semantic(e.target.checked)}/>
+        Hybrid retrieval · allow the query to go to Gemini for embedding after approval. Uses keywords if the index is incomplete or unavailable.</label>}
       {(kind==='research'||kind==='document') && <>
         <label>{kind==='research'?'Public Brave Search query · exclude private data':'Local search terms'}
           <input maxLength={300} required value={query} onChange={e=>setQuery(e.target.value)}/></label>

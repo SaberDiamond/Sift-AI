@@ -9,6 +9,8 @@ export const backend={
   preferences:()=>api<Record<Agent,Preferences>>('/preferences'),
   save:(agent:Agent,settings:Preferences)=>api<Preferences>('/preferences/'+agent,'PUT',settings),
   createSpace:()=>api<{workspace_id:string}>('/workspaces','POST'),
+  index:(id:string,revision:number)=>api<{indexed:number;error:string|null;requests:number}>(
+    space(id)+'/embeddings','POST',{revision,approve_document_transfer:true}),
   stats:(id:string)=>api<Stats>(space(id)),
   upload:(id:string,doc:File)=>api<{index_hit:boolean;chunks_indexed:number}>(file(id,doc.name),'PUT',doc),
   remove:(id:string,name:string)=>api<void>(file(id,name),'DELETE'),
