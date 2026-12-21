@@ -26,7 +26,9 @@ not authorize a new request.
   evidence. Milestone 4B adds optional model reasoning after investigations.
   Case Discovery, persistent settings and single-option synthesis are now
   implemented. Milestone 5B connects the React workspace under `frontend/`
-  through decision review. Keep the office static and request approval for live checks
+  through decision review. Milestone 7A adds a procedural 3D Home office with decorative
+  idle motion only. Keep role controls usable without WebGL. Never simulate
+  task execution. Request approval for live checks
   or further milestones. Use the existing FastAPI contracts and keep provider
   credentials out of the client. Run `npm run typecheck`, `npm test` and
   `npm run build` in `frontend/`. Use `node tests/contract.mjs` there for

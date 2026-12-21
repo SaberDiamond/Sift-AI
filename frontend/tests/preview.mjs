@@ -14,6 +14,18 @@ let created=false
 const server=createServer(async(req,res)=>{
   const url=req.url
   const json=(data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data))}
+  if(url==='/no-webgl'){
+    // Block only WebGL initialization in this isolated preview, never in the app.
+    const page=await readFile(new URL('../dist/index.html',import.meta.url),'utf8')
+    res.writeHead(200,{'Content-Type':'text/html'})
+    return res.end(page.replace('<head>',`<head><script>
+      const original=HTMLCanvasElement.prototype.getContext
+      HTMLCanvasElement.prototype.getContext=function(kind,...rest){
+        return kind.startsWith('webgl')?null:original.call(this,kind,...rest)
+      }
+      history.replaceState(null,'','/')
+    </script>`))
+  }
   if(url==='/sizes'){
     res.writeHead(200,{'Content-Type':'text/html'})
     return res.end('<style>iframe{border:0;transform-origin:top left;position:absolute}</style>'+

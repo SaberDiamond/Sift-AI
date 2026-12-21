@@ -1,6 +1,7 @@
+import {Office} from '../office/Office'
 import {useState} from 'react'
 import {Link} from 'react-router-dom'
-import {ArrowRight, ChevronRight, FolderOpen, Plus, Search, Files, ArrowUpRight, Clock3} from 'lucide-react'
+import {ArrowRight, ChevronRight, FolderOpen, Plus, Search, Files} from 'lucide-react'
 import {useCases} from '../context/Cases'
 import {Badge, Card, Loading, Problem} from '../components/ui'
 import type {Summary} from '../types/cases'
@@ -35,15 +36,5 @@ export function Library({recent=false}:{recent?:boolean}){
   </section>
 }
 export function Home(){
-  return <>
-    <Card className="hero">
-      <div className="hero-copy"><Badge><Clock3 size={14}/>Coming soon</Badge>
-        <h1>Agent Office</h1>
-        <p>A shared space to see your agents at work. For now, manage cases and talk to your Consultant in the workspace.</p>
-        <Link className="btn" to="/workspace">Open workspace <ArrowUpRight size={17}/></Link>
-      </div>
-      <img src="/office.svg" alt="Illustration of the future agent office"/>
-    </Card>
-    <Library recent/>
-  </>
+  return <><Office/><Library recent/></>
 }

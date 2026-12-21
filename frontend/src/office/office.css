@@ -1,0 +1,56 @@
+.stage main:has(.office){padding:clamp(16px,2.1vw,36px);max-width:1720px;margin-inline:auto}
+.office{container-type:inline-size;margin-bottom:32px}
+.office-heading,.office-tools,.office-team,.office-team button,.meeting-link{display:flex;align-items:center}
+.office-heading{justify-content:space-between;gap:12px;margin-bottom:18px}
+.office-heading h1{font-size:clamp(1.45rem,3cqw,2rem)}
+.diorama{position:relative;border-radius:22px;background:white;overflow:hidden;box-shadow:0 8px 28px #34225712,0 0 0 1px #ddddec}
+.office-scroll{scroll-margin-top:8px;background:#e9e4fa}
+.office-world{position:relative;width:100%;aspect-ratio:1.675;min-height:clamp(275px,95cqw,445px);display:grid;place-items:center}
+.office-world>div:first-child:not([role]){position:absolute!important;inset:0}
+.office-world canvas{touch-action:none!important}
+.office-fallback{text-align:center;padding:25px}
+.office-fallback img{width:min(100%,540px);margin:auto}
+.office-tools,.office-tip,.meeting-link{position:absolute;z-index:1;top:15px;background:#211d42dc;backdrop-filter:blur(9px);color:white;border:1px solid #ffffff48;border-radius:13px;font-size:.83rem;font-weight:550}
+.office-tools{right:15px}
+.office-tools button{display:grid;place-items:center;width:38px;height:38px;border-radius:12px}
+.office-tools svg{width:17px}
+.office-tools button:hover,.meeting-link:hover{background:#433a74}
+.office-tip{pointer-events:none;left:50%;transform:translateX(-50%);padding:9px 14px;white-space:nowrap}
+.meeting-link{left:15px;gap:6px;padding:9px 13px}
+.office-team{justify-content:space-evenly;flex-wrap:wrap;padding:10px 6px;gap:4px}
+.office-team button{gap:7px;min-height:44px;border-radius:12px;color:#363351;font-weight:600;font-size:.87rem;padding:5px 10px}
+.office-team button:hover,.office-team button[data-over=true],.office-tools button:hover{background-color:#f2efff;color:#3d328a}
+.office-team span{display:grid;place-items:center;width:31px;height:31px;border-radius:10px}
+.office-tools select{color:white;background:transparent;border:none;width:145px;min-height:38px;font-size:.82rem;font-weight:600;padding:0 6px;cursor:pointer}
+.office-tools option{color:#29264c;background:white}
+.office-team button[aria-pressed=true]{background:#eeeaff;color:#5141b3}
+.office-tip{top:64px}
+.office-hint{position:absolute;top:calc(59.7cqw - 44px);left:50%;transform:translateX(-50%);border-radius:20px;background:#241f42da;color:white;display:flex;align-items:center;gap:6px;padding:3px 5px 3px 13px;font-size:.77rem;white-space:nowrap}
+.office-hint button,.agent-inspector button{display:grid;place-items:center;width:28px;height:28px;border-radius:50%}
+.agent-inspector{position:absolute;right:16px;top:calc(29.85cqw - 107px);width:276px;padding:18px;border:1px solid #ffffffcf;background:#fffffff5;box-shadow:0 10px 36px #24165433;backdrop-filter:blur(12px);border-radius:18px}
+.diorama[data-fallback=true] .agent-inspector{position:relative;inset:auto;width:100%}
+.agent-inspector h2{font-size:1.16rem}
+.agent-inspector small{color:#087b73;font-weight:600;margin-top:5px}
+.agent-inspector p{margin:10px 0 15px;font-size:.88rem}
+.agent-inspector button{background:#eeedf9}
+.agent-inspector a.btn{margin-right:15px;padding-inline:10px}
+@container (max-width:744px){
+  .agent-inspector{position:relative;inset:auto;width:100%;padding:12px 16px;box-shadow:none;border-radius:0;border-bottom:1px solid var(--line)}
+  .agent-inspector p{margin:4px 0 9px}
+  .office-hint{display:none}
+  .office-tools select{width:138px}
+  .meeting-link{display:none}
+  .office-tools{left:8px;justify-content:space-between}
+}
+@container (max-width:744px){
+  .office-heading .btn{font-size:.78rem;padding:8px 10px}
+  .office-tip{top:60px}
+  .office-world{margin-block:0}
+  .office-scroll{padding-top:48px;background:#29264c}
+  .office-tools,.meeting-link{background:#ffffff10;border-color:#ffffff25}
+  .office-tools{right:8px;top:4px}
+  .meeting-link{left:8px;top:4px;font-size:.74rem;padding:10px 8px}
+  .office-team button{font-size:.78rem;padding:4px}
+  .office-team{gap:1px 5px}
+}
+@container (max-width:345px){.office-heading .btn svg,.meeting-link svg{display:none}.office-tools button{width:32px}}

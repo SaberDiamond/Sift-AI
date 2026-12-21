@@ -24,7 +24,7 @@ recovery and workspace-scoped document indexes, and Gemini for reasoning.
   Live embeddings and company-aware reasoning still need verification.
 - **Milestone 5B** extends React discovery and approval through task review,
   agent activity, source-linked evidence and saved decisions. The browser
-  workflow was tested with mocked provider responses. The office is a static illustration.
+  workflow was tested with mocked provider responses.
   This local MVP lacks multi-user access controls.
 
 See [setup](#setup-and-run), [offline checks](#offline-checks) and the
@@ -67,6 +67,27 @@ to another company. Previously linked cases keep access. These checks assume
 one trusted local reviewer with access to all workspaces. They provide no
 multi-user authentication or secure erasure.
 
+## Agent Office (Milestone 7A)
+
+Home lazy-loads a procedural Three.js room using React Three Fiber. Idle poses,
+blinks and abstract screens are decorative. Open Agents or Workspace to see
+saved activity. Selecting a robot or its keyboard-accessible role button opens
+its responsibility panel. The meeting table opens the selected case or Cases.
+The sidebar and recent case list remain available.
+
+Drag to orbit, scroll or pinch to zoom and Shift-drag or move two fingers
+to pan. Gestures inside the canvas control the camera. Scroll outside it to
+move the page. The camera menu offers the overview, meeting area, workstations
+and lounge. Select a robot or role to focus it. Escape or Close returns to
+the overview. Reduced motion skips transitions. Pause stops idle motion.
+An offscreen office or hidden tab also suspends the animation timer.
+If WebGL 2 fails, the illustration, case link and role buttons remain usable.
+
+For an isolated preview with installed packages, run `npm run build` and
+`node tests/preview.mjs` from `frontend/`. Visit http://127.0.0.1:5184/
+for Home, `/sizes` for desktop and mobile or `/no-webgl` to test fallback.
+The preview uses fictional data and has no upstream proxy. Stop with Ctrl+C.
+
 ## React workspace (Milestone 5B)
 
 Run FastAPI on loopback as described in [setup](#setup-and-run). In a second
@@ -84,7 +105,7 @@ The development proxy sends relative `/api` requests to 127.0.0.1:8000.
 Keep credentials in the backend only. Vite environment file loading is disabled.
 Production hosting would require a same-origin API proxy and SPA route fallback.
 
-- Home shows an office concept and recent cases. Cases supports title search
+- Home shows the interactive office and recent cases. Cases supports title search
   and reopening. Workspace creates a case or resumes `/workspace/:id`.
   Agents links to case activity. Settings saves per-agent preferences for
   future cases. Resetting a preference leaves existing snapshots intact.
