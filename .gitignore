@@ -151,6 +151,29 @@ activemq-data/
 
 # Environments
 .env
+.env.*
+!.env.example
+logs/
+/.sift-data/
+.DS_Store
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.db
+*.db-*
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+secrets*.json
+uploads/
+private/
+local-data/
+private-documents/
+*.jsonl
+.test-*/
 .envrc
 .venv
 env/

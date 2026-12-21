@@ -1,0 +1,275 @@
+"""Local, citation-bound comparison of reviewer-proposed options."""
+
+from datetime import datetime, timedelta, timezone
+from typing import Literal, Self
+
+from pydantic import Field, model_validator
+
+from app.documents import DocumentResult
+from app.insights import HYPOTHETICAL, InsightResult
+from app.research import ResearchResult
+from app.schemas import ShortText, StrictModel
+from app.tasks import Reference, Task, calculate
+
+
+class Evidence(StrictModel):
+    task_id: str
+    kind: Literal["document", "unverified_search", "verified_number", "calculation",
+                  "feedback", "note", "hypothesis", "simulation", "assumption"]
+    detail: str
+    sources: list[str] = Field(default_factory=list)
+    inputs: list[str] = Field(default_factory=list)
+    metric: str | None = None
+    value: float | None = Field(default=None, allow_inf_nan=False)
+    conflict: bool = False
+    qualified: bool = False
+
+
+class Catalog(StrictModel):
+    workflow_id: str
+    version: int
+    evidence: dict[str, Evidence]
+    gaps: list[str]
+
+
+def catalog(workflow_id: str, state: dict) -> Catalog:
+    """Only accept server checkpoint state, never a caller's evidence payload."""
+    items: dict[str, Evidence] = {}
+    gaps = []
+    completed = set()
+    now = datetime.now(timezone.utc)
+    for row in state["tasks"]:
+        t = Task.model_validate(row)
+        tid = t.task_id
+        if not t.approved or t.status != "completed" or t.error or t.verification == "declined":
+            gaps.append(f"{tid} has no eligible completed output.")
+            continue
+        if not completed.issuperset(t.dependencies):
+            gaps.append(f"{tid} has an unavailable dependency.")
+            continue
+        if t.calculation:
+            refs = [f"{ref}.value" for ref in t.dependencies]
+            if any(ref not in items for ref in refs):
+                gaps.append(f"{tid} lacks a valid input.")
+                continue
+            values = [items[x.task_id + ".value"].value if isinstance(x, Reference) else x
+                      for x in t.calculation.inputs]
+            try:
+                correct = calculate(t.calculation.operation, values) == t.value
+            except (ArithmeticError, ValueError):
+                correct = False
+            if not correct:
+                gaps.append(f"{tid} failed arithmetic verification. Check the formula and inputs.")
+                continue
+            inputs = [f"{x.task_id}.value" if isinstance(x, Reference) else f"assumed {x}"
+                      for x in t.calculation.inputs]
+            items[tid + ".value"] = Evidence(
+                task_id=tid, kind="calculation", inputs=inputs, value=t.value,
+                detail=f"{t.calculation.operation}({', '.join(inputs)}) = {t.value}",
+                sources=refs, qualified=bool(refs) and all(items[r].qualified for r in refs))
+        elif isinstance(t.result, (ResearchResult, DocumentResult)):
+            for i, finding in enumerate(t.result.findings):
+                key = f"{tid}.source{i}"
+                if isinstance(t.result, ResearchResult):
+                    if not finding.retrieved_at.tzinfo or not (
+                            timedelta(0) <= now - finding.retrieved_at <= timedelta(hours=24)):
+                        gaps.append(f"{key} needs a fresh search.")
+                        continue
+                    source = f"{finding.title} | {finding.url} | {finding.retrieved_at.isoformat()}"
+                    kind = "unverified_search"
+                else:
+                    page = f" p.{finding.page}" if finding.page else ""
+                    source = f"{finding.document}{page} | {finding.chunk_id}"
+                    kind = "document"
+                speculative = HYPOTHETICAL.search(finding.evidence)
+                if speculative:
+                    kind = "assumption" if speculative.group().lower().startswith("assum") else "simulation"
+                items[key] = Evidence(task_id=tid, kind=kind, detail=finding.evidence,
+                                      sources=[source], qualified=kind == "document")
+                if speculative:
+                    continue
+                if t.verification == "human_verified" and t.source_index == i and t.value is not None:
+                    metric = (t.research or t.document).metric
+                    items[tid + ".value"] = Evidence(
+                        task_id=tid, kind="verified_number", detail=f"{metric} = {t.value}",
+                        metric=metric, value=t.value, sources=[key], qualified=True)
+        elif isinstance(t.result, InsightResult):
+            for i, theme in enumerate(t.result.themes):
+                key = f"{tid}.theme{i}"
+                direct = {c.reference for c in theme.evidence if c.origin == "direct"
+                          and set(c.signals) & {"pain", "request", "need"}}
+                sources = list(dict.fromkeys(
+                    f"{c.origin} | {c.source} | {c.reference}" for c in theme.evidence
+                    if c.origin != "direct" or c.reference in direct or theme.mixed_signals))
+                noun = "record" if len(direct) == 1 else "records"
+                detail = f"{theme.topic} — {len(direct)} direct {noun} flagged for pain, requests or needs"
+                items[key] = Evidence(task_id=tid, kind="feedback" if direct else "note",
+                                      detail=detail, sources=sources, conflict=theme.mixed_signals,
+                                      qualified=bool(direct))
+                if theme.opportunity_hypothesis:
+                    items[key + ".idea"] = Evidence(task_id=tid, kind="hypothesis",
+                        detail=theme.opportunity_hypothesis, sources=[key])
+            for i, excluded in enumerate(t.result.excluded):
+                if excluded.origin in ("simulation", "assumption"):
+                    items[f"{tid}.excluded{i}"] = Evidence(task_id=tid, kind=excluded.origin,
+                        detail="Excluded from scoring", sources=[excluded.source, excluded.reference])
+        completed.add(tid)
+
+    # Equal metric names must not hide incompatible measurements, even if only
+    # one of the sources is selected by the reviewer.
+    metrics = {}
+    for key, item in items.items():
+        if item.metric:
+            metrics.setdefault(" ".join(item.metric.lower().split()), []).append(key)
+    for keys in metrics.values():
+        if len({items[k].value for k in keys}) > 1:
+            gaps.append(f"Reconcile conflicting values in {', '.join(keys)} before ranking.")
+            for k in keys:
+                items[k].conflict = True
+                for source in items[k].sources:
+                    items[source].conflict = True
+    for item in items.values():
+        if item.kind == "calculation":
+            item.conflict = any(items[k].conflict for k in item.sources)
+    return Catalog(workflow_id=workflow_id, version=state["version"], evidence=items, gaps=gaps)
+
+
+class Option(StrictModel):
+    option_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,40}$")
+    title: ShortText = Field(max_length=120)
+    impact_estimate: int = Field(strict=True, ge=1, le=5)
+    feasibility_estimate: int = Field(strict=True, ge=1, le=5)
+    support: list[ShortText] = Field(default_factory=list, max_length=12)
+    counterevidence: list[ShortText] = Field(default_factory=list, max_length=12)
+    trade_off: ShortText
+
+    @model_validator(mode="after")
+    def distinct(self) -> Self:
+        refs = self.support + self.counterevidence
+        if len(set(refs)) != len(refs):
+            raise ValueError("Duplicate or contradictory evidence assignment")
+        return self
+
+
+class Comparison(StrictModel):
+    version: int = Field(strict=True, ge=1)
+    options: list[Option] = Field(min_length=1, max_length=5)
+
+    @model_validator(mode="after")
+    def unique_options(self) -> Self:
+        if (len({o.option_id for o in self.options}) != len(self.options)
+                or len({o.title.casefold() for o in self.options}) != len(self.options)):
+            raise ValueError("Options must be distinct")
+        return self
+
+
+class Assessment(StrictModel):
+    option: Option
+    score: int | None
+    confidence: Literal["limited", "moderate", "insufficient"]
+    reason: str
+    evidence_ids: list[str]
+
+
+class DecisionBrief(Catalog):
+    outcome: Literal["shortlist", "insufficient_evidence"]
+    consultant_summary: str
+    primary_objective: str
+    assumptions: list[str]
+    risks: list[str]
+    recommendations: list[Assessment]
+    alternatives: list[Assessment]
+    investigations: list[str]
+    scoring: str
+    text: str
+    model_calls: Literal[0] = 0
+
+
+def assess(option: Option, evidence: dict[str, Evidence]) -> Assessment:
+    refs = option.support + option.counterevidence
+    valid = [ref for ref in refs if ref in evidence]
+    basis = [ref for ref in option.support if ref in evidence and evidence[ref].qualified]
+    reason = None
+    if len(valid) != len(refs):
+        reason = "Missing, stale or ineligible reference. Check the source tasks."
+    elif option.counterevidence or any(evidence[r].conflict for r in valid):
+        reason = "Resolve conflicting evidence before prioritizing."
+    elif not basis:
+        reason = "No qualifying evidence. Verify a source or collect direct feedback."
+    if reason:
+        return Assessment(option=option, score=None, confidence="insufficient",
+                          reason=reason, evidence_ids=[])
+
+    # Trace back to primary sources so reusing a calculation cannot add votes.
+    def roots(key):
+        item = evidence[key]
+        if item.kind in ("verified_number", "calculation"):
+            return set().union(*(roots(k) for k in item.sources))
+        if item.kind == "feedback":
+            return {s for s in item.sources if s.startswith("direct |")}
+        if item.kind == "unverified_search":
+            return {item.sources[0].rsplit(" | ", 2)[-2]}
+        return {s.split(" | ")[-1].split(":")[0] for s in item.sources}
+
+    coverage = min(3, len(set().union(*(roots(k) for k in basis))))
+    confidence = "moderate" if any(evidence[k].kind == "verified_number" for k in basis) else "limited"
+    score = 3 * option.impact_estimate + 2 * option.feasibility_estimate + coverage
+    score += 4 if confidence == "moderate" else 2
+    return Assessment(option=option, score=score, confidence=confidence, evidence_ids=basis,
+                      reason=f"Impact {option.impact_estimate}/5, feasibility {option.feasibility_estimate}/5 "
+                             f"(reviewer estimates), {confidence} confidence, coverage {coverage}/3.")
+
+
+def synthesize(pool: Catalog, planning: dict, request: Comparison) -> DecisionBrief:
+    assessments = [assess(o, pool.evidence) for o in request.options]
+    ranked = sorted((a for a in assessments if a.score is not None),
+                    key=lambda a: (-a.score, a.option.option_id))
+    shortlist = ranked[:3] if len(ranked) >= 2 else []
+    alternatives = [a for a in assessments if a not in shortlist]
+    gaps = list(pool.gaps)
+    followups = []
+    for a in alternatives:
+        if a.score is None:
+            gaps.append(f"{a.option.option_id} — {a.reason}")
+            followups.append(f"Check the supporting and opposing sources for {a.option.title}.")
+        elif not shortlist:
+            a.reason += " Hold until a second option has support."
+        else:
+            a.reason += " Outside the top three by score, then option ID."
+    if not shortlist:
+        gaps.append("Fewer than two options have usable, uncontested support.")
+        followups.append("Collect comparable evidence for at least two alternatives.")
+    if planning["assumptions"]:
+        followups.append("Test which planning assumptions could reverse the ranking.")
+    followups += [f'{n["question"]} {n["verification_method"]}' for n in planning["evidence_needs"]]
+    risks = [f'{r["description"]} — {r["mitigation"]}' for r in planning["risks"]]
+    risks.append("Reviewer estimates and evidence mappings require human judgment. Validate before committing.")
+    lines = [f'Consultant framing — {planning["summary"]}', f'Objective — {planning["objectives"][0]}',
+             "Priorities to investigate" if shortlist else "Insufficient evidence for a shortlist"]
+    for i, a in enumerate(shortlist, 1):
+        lines.append(f"{i}. {a.option.title} (priority score {a.score}) [{', '.join(a.evidence_ids)}]. "
+                     f"{a.reason} Trade-off to check — {a.option.trade_off}")
+        for key in a.evidence_ids[:2]:
+            item = pool.evidence[key]
+            trace = " | ".join(item.sources[:3])
+            if item.kind == "calculation":
+                trace = " | ".join(f"{ref} = {pool.evidence[ref].value}" for ref in item.sources[:3])
+            lines.append(f"   [{key}] {item.kind} — {item.detail[:180]} [{trace}]")
+    for a in alternatives:
+        refs = a.option.support + a.option.counterevidence
+        trace = ", ".join(k for k in refs if k in pool.evidence)
+        lines.append(f"Hold {a.option.title} — {a.reason}" + (f" [{trace}]" if trace else ""))
+    if planning["assumptions"]:
+        lines.append("Assumption to test — " + planning["assumptions"][0])
+    lines.append("Risk — " + risks[0])
+    lines.extend("Next — " + question for question in followups[:2])
+    lines.append("The reviewer makes the final decision.")
+    return DecisionBrief(
+        workflow_id=pool.workflow_id, version=pool.version, evidence=pool.evidence,
+        gaps=gaps, consultant_summary=planning["summary"], primary_objective=planning["objectives"][0],
+        outcome="shortlist" if shortlist else "insufficient_evidence", assumptions=planning["assumptions"],
+        risks=risks, recommendations=shortlist, alternatives=alternatives,
+        investigations=followups + planning["clarifying_questions"],
+        scoring="Heuristic: 3 × estimated impact + 2 × estimated feasibility + confidence "
+                "(limited 2, moderate 4) + distinct source coverage capped at 3. Ties use option ID.",
+        text="\n".join(lines))

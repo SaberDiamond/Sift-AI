@@ -1,0 +1,61 @@
+"""Provider-independent request and execution-plan contracts."""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+CaseText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=20, max_length=20000)]
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PlanRequest(StrictModel):
+    case: CaseText
+    constraints: list[ShortText] = Field(default_factory=list, max_length=20)
+
+
+class Workstream(StrictModel):
+    title: ShortText
+    purpose: ShortText
+    proposed_steps: list[ShortText] = Field(min_length=1, max_length=10)
+    expected_deliverable: ShortText
+
+
+class EvidenceNeed(StrictModel):
+    question: ShortText
+    suggested_source: ShortText
+    verification_method: ShortText
+
+
+class Risk(StrictModel):
+    description: ShortText
+    mitigation: ShortText
+
+
+class ExecutionPlan(StrictModel):
+    summary: ShortText
+    objectives: list[ShortText] = Field(min_length=1, max_length=10)
+    assumptions: list[ShortText] = Field(max_length=15)
+    clarifying_questions: list[ShortText] = Field(max_length=10)
+    workstreams: list[Workstream] = Field(min_length=1, max_length=8)
+    evidence_needs: list[EvidenceNeed] = Field(max_length=15)
+    risks: list[Risk] = Field(max_length=10)
+    next_steps: list[ShortText] = Field(min_length=1, max_length=10)
+
+
+class TokenUsage(StrictModel):
+    # Missing provider metadata stays unknown, rather than being reported as zero.
+    input_tokens: int | None = Field(default=None, ge=0)
+    output_tokens: int | None = Field(default=None, ge=0)
+    thought_tokens: int | None = Field(default=None, ge=0)
+    total_tokens: int | None = Field(default=None, ge=0)
+
+
+class PlanResponse(StrictModel):
+    request_id: str
+    status: Literal["proposed"] = "proposed"
+    plan: ExecutionPlan
+    usage: TokenUsage
