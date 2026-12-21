@@ -69,6 +69,8 @@ class Task(StrictModel):
 
     def public(self) -> dict:
         return self.model_dump() | {
+            "tool_invocations": self.search_requests if self.research else int(self.duration_ms is not None),
+            "cache_hit": getattr(self.result, "cache_hit", None),
             "dependencies": self.dependencies,
             "capability": ("customer_insights" if self.insights else
                            "document" if self.document else "research" if self.research
@@ -194,7 +196,7 @@ def calculate(operation: str, values: list[float]) -> float:
     raise ValueError("Unsupported operation")
 
 
-def execute(tasks: list[Task]) -> list[Task]:
+def execute(tasks: list[Task], *, on_start=None) -> list[Task]:
     """Run only approved Data tasks after the research and verification stages."""
     if any(t.status not in ("approved", "rejected") or
            (t.status == "approved" and not t.calculation)
@@ -212,6 +214,8 @@ def execute(tasks: list[Task]) -> list[Task]:
                for ref in task.dependencies):
             task.status, task.error = "skipped", "dependency_failed"
             continue
+        if on_start:
+            on_start(task.task_id)
         start = perf_counter()
         try:
             spec = task.calculation

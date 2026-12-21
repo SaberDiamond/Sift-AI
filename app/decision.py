@@ -21,6 +21,8 @@ class Evidence(StrictModel):
     inputs: list[str] = Field(default_factory=list)
     metric: str | None = None
     value: float | None = Field(default=None, allow_inf_nan=False)
+    supporting_direct_records: int | None = Field(default=None, ge=0)
+    complementary_sources: list[str] = Field(default_factory=list)
     conflict: bool = False
     qualified: bool = False
 
@@ -105,6 +107,7 @@ def catalog(workflow_id: str, state: dict) -> Catalog:
                 detail = f"{theme.topic} — {len(direct)} direct {noun} flagged for pain, requests or needs"
                 items[key] = Evidence(task_id=tid, kind="feedback" if direct else "note",
                                       detail=detail, sources=sources, conflict=theme.mixed_signals,
+                                      supporting_direct_records=len(direct),
                                       qualified=bool(direct))
                 if theme.opportunity_hypothesis:
                     items[key + ".idea"] = Evidence(task_id=tid, kind="hypothesis",
@@ -163,7 +166,11 @@ class Comparison(StrictModel):
         return self
 
 
+Outcome = Literal["recommended", "conditional", "insufficient_evidence"]
+
+
 class Assessment(StrictModel):
+    outcome: Outcome
     option: Option
     score: int | None
     confidence: Literal["limited", "moderate", "insufficient"]
@@ -172,7 +179,7 @@ class Assessment(StrictModel):
 
 
 class DecisionBrief(Catalog):
-    outcome: Literal["shortlist", "insufficient_evidence"]
+    outcome: Outcome
     consultant_summary: str
     primary_objective: str
     assumptions: list[str]
@@ -185,19 +192,20 @@ class DecisionBrief(Catalog):
     model_calls: Literal[0] = 0
 
 
-def assess(option: Option, evidence: dict[str, Evidence]) -> Assessment:
+def assess(option: Option, evidence: dict[str, Evidence], estimator="reviewer") -> Assessment:
     refs = option.support + option.counterevidence
     valid = [ref for ref in refs if ref in evidence]
     basis = [ref for ref in option.support if ref in evidence and evidence[ref].qualified]
     reason = None
     if len(valid) != len(refs):
         reason = "Missing, stale or ineligible reference. Check the source tasks."
-    elif option.counterevidence or any(evidence[r].conflict for r in valid):
+    elif any(evidence[r].conflict for r in option.support) or any(
+            evidence[r].qualified for r in option.counterevidence):
         reason = "Resolve conflicting evidence before prioritizing."
     elif not basis:
         reason = "No qualifying evidence. Verify a source or collect direct feedback."
     if reason:
-        return Assessment(option=option, score=None, confidence="insufficient",
+        return Assessment(option=option, outcome="insufficient_evidence", score=None, confidence="insufficient",
                           reason=reason, evidence_ids=[])
 
     # Trace back to primary sources so reusing a calculation cannot add votes.
@@ -215,16 +223,34 @@ def assess(option: Option, evidence: dict[str, Evidence]) -> Assessment:
     confidence = "moderate" if any(evidence[k].kind == "verified_number" for k in basis) else "limited"
     score = 3 * option.impact_estimate + 2 * option.feasibility_estimate + coverage
     score += 4 if confidence == "moderate" else 2
-    return Assessment(option=option, score=score, confidence=confidence, evidence_ids=basis,
+    conditions = []
+    if option.counterevidence:
+        conditions.append("Check opposing sources before proceeding.")
+    if coverage < 2 and confidence == "limited":
+        conditions.append("Corroborate the limited source coverage.")
+    if any(evidence[k].complementary_sources for k in basis):
+        conditions.append("Test whether the design accommodates the complementary needs.")
+    def uses_assumption(key):
+        item = evidence[key]
+        return item.kind == "calculation" and (
+            any(x.startswith("assumed ") for x in item.inputs) or any(uses_assumption(k) for k in item.sources))
+
+    if any(uses_assumption(k) for k in basis):
+        conditions.append("Verify assumed calculation inputs.")
+    return Assessment(option=option, outcome="conditional" if conditions else "recommended",
+                      score=score, confidence=confidence, evidence_ids=basis,
                       reason=f"Impact {option.impact_estimate}/5, feasibility {option.feasibility_estimate}/5 "
-                             f"(reviewer estimates), {confidence} confidence, coverage {coverage}/3.")
+                             f"({estimator} estimates), {confidence} confidence, coverage {coverage}/3."
+                             + "".join(" " + c for c in conditions))
 
 
-def synthesize(pool: Catalog, planning: dict, request: Comparison) -> DecisionBrief:
-    assessments = [assess(o, pool.evidence) for o in request.options]
+def synthesize(pool: Catalog, planning: dict, request: Comparison | None,
+               estimator="reviewer") -> DecisionBrief:
+    assessments = [assess(o, pool.evidence, estimator) for o in (request.options if request else [])]
     ranked = sorted((a for a in assessments if a.score is not None),
-                    key=lambda a: (-a.score, a.option.option_id))
-    shortlist = ranked[:3] if len(ranked) >= 2 else []
+                    key=lambda a: (a.outcome != "recommended", -a.score, a.option.option_id))
+    shortlist = ranked[:3]
+    outcome = shortlist[0].outcome if shortlist else "insufficient_evidence"
     alternatives = [a for a in assessments if a not in shortlist]
     gaps = list(pool.gaps)
     followups = []
@@ -232,22 +258,20 @@ def synthesize(pool: Catalog, planning: dict, request: Comparison) -> DecisionBr
         if a.score is None:
             gaps.append(f"{a.option.option_id} — {a.reason}")
             followups.append(f"Check the supporting and opposing sources for {a.option.title}.")
-        elif not shortlist:
-            a.reason += " Hold until a second option has support."
         else:
-            a.reason += " Outside the top three by score, then option ID."
+            a.reason += " Outside the top three by readiness, score and option ID."
     if not shortlist:
-        gaps.append("Fewer than two options have usable, uncontested support.")
-        followups.append("Collect comparable evidence for at least two alternatives.")
+        gaps.append("No option has usable, uncontested support.")
+        followups.append("Collect direct evidence or resolve the conflicting sources.")
     if planning["assumptions"]:
         followups.append("Test which planning assumptions could reverse the ranking.")
     followups += [f'{n["question"]} {n["verification_method"]}' for n in planning["evidence_needs"]]
     risks = [f'{r["description"]} — {r["mitigation"]}' for r in planning["risks"]]
-    risks.append("Reviewer estimates and evidence mappings require human judgment. Validate before committing.")
+    risks.append(f"{estimator.capitalize()} estimates and evidence mappings require human judgment. Validate before committing.")
     lines = [f'Consultant framing — {planning["summary"]}', f'Objective — {planning["objectives"][0]}',
-             "Priorities to investigate" if shortlist else "Insufficient evidence for a shortlist"]
+             outcome.replace("_", " ").capitalize()]
     for i, a in enumerate(shortlist, 1):
-        lines.append(f"{i}. {a.option.title} (priority score {a.score}) [{', '.join(a.evidence_ids)}]. "
+        lines.append(f"{i}. {a.option.title} ({a.outcome}, priority score {a.score}) [{', '.join(a.evidence_ids)}]. "
                      f"{a.reason} Trade-off to check — {a.option.trade_off}")
         for key in a.evidence_ids[:2]:
             item = pool.evidence[key]
@@ -267,9 +291,9 @@ def synthesize(pool: Catalog, planning: dict, request: Comparison) -> DecisionBr
     return DecisionBrief(
         workflow_id=pool.workflow_id, version=pool.version, evidence=pool.evidence,
         gaps=gaps, consultant_summary=planning["summary"], primary_objective=planning["objectives"][0],
-        outcome="shortlist" if shortlist else "insufficient_evidence", assumptions=planning["assumptions"],
+        outcome=outcome, assumptions=planning["assumptions"],
         risks=risks, recommendations=shortlist, alternatives=alternatives,
         investigations=followups + planning["clarifying_questions"],
         scoring="Heuristic: 3 × estimated impact + 2 × estimated feasibility + confidence "
-                "(limited 2, moderate 4) + distinct source coverage capped at 3. Ties use option ID.",
+                "(limited 2, moderate 4) + distinct source coverage capped at 3. Recommended first, then score and option ID.",
         text="\n".join(lines))

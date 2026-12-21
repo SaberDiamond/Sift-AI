@@ -1,5 +1,9 @@
 import json
 import os
+from pathlib import Path
+import tempfile
+from app import documents
+from app.config import REPOSITORY_ROOT
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
@@ -13,11 +17,13 @@ from app.providers import ProviderError, ProviderResult
 from app.research import BraveSearch
 from app.schemas import TokenUsage
 from app.tasks import calculate
-from tests.test_milestone1 import CASE, PLAN
+from tests.test_milestone1 import approved_case, PLAN
 
 
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory(dir=REPOSITORY_ROOT, prefix=".test-"))
+        self.enterContext(patch.object(documents, "ROOT", Path(tmp)))
         self.provider = Mock()
         self.logger = Mock()
         self.runtime = ConsultantRuntime(ConsultantAgent(self.provider), "test", self.logger)
@@ -38,7 +44,7 @@ class WorkflowTests(unittest.TestCase):
         self.provider.generate.return_value = ProviderResult(
             json.dumps(dict(PLAN, workstreams=work)), TokenUsage(total_tokens=12)
         )
-        response = self.client.post("/api/workflows", json=CASE)
+        response = self.client.post("/api/workflows", json=approved_case())
         self.assertEqual(response.status_code, 200)
         self.state = response.json()
         self.url = "/api/workflows/" + self.state["workflow_id"]
@@ -130,7 +136,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_provider_error_and_unknown_workflow(self):
         self.provider.generate.side_effect = ProviderError(429)
-        response = self.client.post("/api/workflows", json=CASE)
+        response = self.client.post("/api/workflows", json=approved_case())
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response.json()["provider_category"], "quota_or_rate_limit")
         self.assertEqual(self.client.get(f"/api/workflows/{uuid4()}").status_code, 404)

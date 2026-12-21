@@ -1,12 +1,15 @@
 """One narrow provider seam; orchestration does not belong here."""
 
+import json
 from dataclasses import dataclass
 from typing import Protocol
 
 from google import genai
 from google.genai import errors, types
+from pydantic import BaseModel
 
 from app.config import Settings
+from app.reasoning_contracts import CustomerReview
 from app.schemas import ExecutionPlan, TokenUsage
 
 
@@ -36,10 +39,57 @@ class ProviderResult:
 class PlanProvider(Protocol):
     def generate(self, *, instruction: str, case_json: str) -> ProviderResult: ...
 
+    def generate_structured(self, *, instruction: str, context_json: str,
+                            schema: type[BaseModel]) -> ProviderResult: ...
+
 
 def _token_count(metadata: object, name: str) -> int | None:
     value = getattr(metadata, name, None)
     return value if type(value) is int and value >= 0 else None
+
+
+def _response_schema(schema: type[BaseModel], context_json: str) -> dict:
+    """Project only the Gemini request. The workflow validates the original model."""
+    contract = schema.model_json_schema()
+    if schema is not CustomerReview:
+        return contract
+
+    # Count only the eligible aliases sent to this task, including linked passages.
+    count = len(json.loads(context_json)["sources"])
+    theme = contract["$defs"]["SemanticTheme"]
+    fields = theme["properties"]
+    for name in ("supporting", "opposing", "complementary"):
+        refs = fields[name]
+        # Avoid large nested bounds. Above this wire-only threshold the
+        # Pydantic limit and distinct, in-scope citation checks still apply.
+        if count <= 10:
+            refs["maxItems"] = count
+        else:
+            refs.pop("maxItems")
+
+    # Inline the single definition and omit SDK-irrelevant metadata and
+    # string lengths. Keep all required fields and reject extra properties.
+    themes = contract["properties"]["themes"]
+    themes["items"] = theme
+    del contract["$defs"]
+    for node in (contract, themes, theme, *fields.values(),
+                 *(field["items"] for field in fields.values() if "items" in field)):
+        for key in ("title", "minLength", "maxLength"):
+            node.pop(key, None)
+    return contract
+
+
+def _provider_error(exc: errors.APIError) -> ProviderError:
+    error = ProviderError(exc.code)
+    if error.status == 400 and isinstance(exc.message, str):
+        # Never return provider text, field values or upstream exception details.
+        message = exc.message.lower()
+        if "schema" in message:
+            complexity = ("too many states", "too complex", "too large", "too deeply nested",
+                          "exceeds the maximum", "too many nesting levels")
+            error.category = ("schema_complexity" if any(s in message for s in complexity)
+                              else "schema_rejected")
+    return error
 
 
 class GeminiProvider:
@@ -47,6 +97,11 @@ class GeminiProvider:
         self.settings = settings
 
     def generate(self, *, instruction: str, case_json: str) -> ProviderResult:
+        return self.generate_structured(instruction=instruction, context_json=case_json,
+                                        schema=ExecutionPlan)
+
+    def generate_structured(self, *, instruction: str, context_json: str,
+                            schema: type[BaseModel]) -> ProviderResult:
         try:
             with genai.Client(
                 api_key=self.settings.api_key,
@@ -57,11 +112,11 @@ class GeminiProvider:
             ) as client:
                 response = client.models.generate_content(
                     model=self.settings.model,
-                    contents=case_json,
+                    contents=context_json,
                     config=types.GenerateContentConfig(
                         system_instruction=instruction,
                         response_mime_type="application/json",
-                        response_json_schema=ExecutionPlan.model_json_schema(),
+                        response_json_schema=_response_schema(schema, context_json),
                         max_output_tokens=8192,
                     ),
                 )
@@ -74,7 +129,7 @@ class GeminiProvider:
                 )
                 return ProviderResult(text=response.text or "", usage=usage)
         except errors.APIError as exc:
-            raise ProviderError(exc.code) from None
+            raise _provider_error(exc) from None
         except Exception:
             # SDK errors may contain request data or credentials. Do not forward them.
             raise ProviderError() from None

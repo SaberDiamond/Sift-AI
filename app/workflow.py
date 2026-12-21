@@ -4,7 +4,6 @@ from threading import Lock
 from time import perf_counter
 from typing import TypedDict
 
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from langsmith import tracing_context
@@ -12,12 +11,16 @@ from langsmith import tracing_context
 from app.schemas import PlanResponse
 from app.tasks import Review, ReviewConflict, Task, Verify, apply_review, execute, proposals, verify_number
 from app.research import SearchBudget
-from app import documents, insights
+from app import documents, insights, preferences, storage
 from app.consultant import ConsultantAgent
 
 
 class State(TypedDict):
+    workflow_id: str
     planning: dict
+    settings: dict
+    case_id: str
+    brief: dict
     feedback_context: list[dict]
     workspace: str | None
     revision: int | None
@@ -42,6 +45,7 @@ def document_node(state: State) -> dict:
     for task in tasks:
         if task.status != "approved" or not task.document:
             continue
+        storage.log(state["workflow_id"], "execution", task_id=task.task_id, agent="document", outcome="started")
         task.result = documents.retrieve(state["workspace"], task.document)
         task.duration_ms = round(task.result.duration_ms)
         if not task.result.findings:
@@ -68,9 +72,11 @@ def insights_node(state: State) -> dict:
                 continue
             passages = source.result.findings
         start = perf_counter()
+        storage.log(state["workflow_id"], "execution", task_id=task.task_id, agent="customer_insights", outcome="started")
         task.result = insights.analyze(state["workspace"], task.insights, passages)
         task.duration_ms = round((perf_counter() - start) * 1000)
-        if task.result.themes:
+        if task.result.themes or (task.insights.retain_unmatched and
+                len(task.result.excluded) < len(task.insights.records) + len(passages)):
             task.status = "completed"
             context.extend(ConsultantAgent.feedback_context(task.task_id, task.result))
         else:
@@ -90,6 +96,7 @@ def research_node(state: State) -> dict:
                     task.status, task.error = "skipped", "dependency_failed"
                     continue
                 task.supporting_chunks = [p.chunk_id for p in source.result.findings]
+            storage.log(state["workflow_id"], "execution", task_id=task.task_id, agent="research", outcome="started")
             budget.run(task)
             if task.status == "completed" and task.task_id in needed:
                 task.verification = "pending"
@@ -101,7 +108,10 @@ def after_search(state: State) -> str:
 
 
 def data_node(state: State) -> dict:
-    tasks = execute([Task.model_validate(t) for t in state["tasks"]])
+    def started(tid):
+        storage.log(state["workflow_id"], "execution", task_id=tid, agent="data", outcome="started")
+
+    tasks = execute([Task.model_validate(t) for t in state["tasks"]], on_start=started)
     return {"tasks": [t.model_dump(mode="json") for t in tasks], "finished": True}
 
 
@@ -119,7 +129,7 @@ builder.add_edge("customer_insights", "research")
 for node in ("research", "verify"):
     builder.add_conditional_edges(node, after_search, {"verify": "verify", "data": "data"})
 builder.add_edge("data", END)
-graph = builder.compile(checkpointer=InMemorySaver())
+graph = builder.compile(checkpointer=storage.SQLiteSaver("workflow"))
 workflow_lock = Lock()
 
 
@@ -130,27 +140,42 @@ def config(workflow_id: str) -> dict:
 def snapshot(workflow_id: str, state: dict) -> dict:
     return {
         "workflow_id": workflow_id,
+        "case_id": state["case_id"],
+        "brief": state["brief"],
+        "configuration_hash": state["settings"]["configuration_hash"],
         "feedback_context": state["feedback_context"],
         "workspace_id": state["workspace"],
         "version": state["version"],
         "status": ("finished" if state["finished"] else
-                   "awaiting_verification" if after_search(state) == "verify" else "awaiting_review"),
+                   "awaiting_verification" if after_search(state) == "verify" else
+                   "awaiting_review" if route(state) == "review" else "interrupted"),
         "tasks": [Task.model_validate(t).public() for t in state["tasks"]],
     }
 
 
-def start(proposal: PlanResponse, workspace: str | None = None) -> dict:
-    # Only compact tasks enter checkpoint storage. Keep credentials and case text out.
+def start(proposal: PlanResponse, workspace: str | None, case: dict) -> dict:
+    # Checkpoint the reviewed brief and configuration, never credentials or the raw chat.
     tasks = proposals(proposal.plan.workstreams)
     with workflow_lock, tracing_context(enabled=False):
+        existing = graph.get_state(config(proposal.request_id)).values
+        if existing:
+            if existing["workspace"] != workspace:
+                raise ReviewConflict("This plan is already bound to a different workspace.")
+            return snapshot(proposal.request_id, current_state(config(proposal.request_id)).values)
         revision = documents.stats(workspace)["revision"] if workspace else None
+        preferences.persist(proposal.request_id, case["settings"])
+        brief = case["brief"]
+        planning = proposal.plan.model_dump(include={
+            "summary", "risks", "evidence_needs", "clarifying_questions"})
+        planning.update(objectives=[brief["primary_objective"], *brief["secondary_objectives"]],
+                        constraints=brief["constraints"], success_criteria=brief["success_criteria"],
+                        assumptions=list(dict.fromkeys(brief["assumptions"] + proposal.plan.assumptions)))
         state = graph.invoke(
-            {"tasks": [t.model_dump() for t in tasks], "version": 1, "finished": False,
+            {"workflow_id": proposal.request_id, "tasks": [t.model_dump() for t in tasks], "version": 1, "finished": False,
              "workspace": workspace, "revision": revision, "feedback_context": [],
-             "planning": proposal.plan.model_dump(include={
-                 "summary", "objectives", "assumptions", "risks", "evidence_needs",
-                 "clarifying_questions"})},
-            config(proposal.request_id),
+             "settings": case["settings"], "case_id": case["case_id"], "brief": brief,
+             "planning": planning},
+            config(proposal.request_id), durability="sync",
         )
     return snapshot(proposal.request_id, state)
 
@@ -182,5 +207,19 @@ def inspect_or_review(workflow_id: str, review: Review | Verify | None = None) -
                 if (review.document or review.insights) and not state["workspace"]:
                     raise ReviewConflict("Document and feedback tasks require a workspace.")
                 tasks = apply_review(tasks, review)
-            state = graph.invoke(Command(resume=[t.model_dump(mode="json") for t in tasks]), cfg)
+            key = f"review:{workflow_id}:{review.version}"
+            storage.reserve(key, workflow_id, "review")
+            prior = {t["task_id"]: t["status"] for t in state["tasks"]}
+            state = graph.invoke(Command(resume=[t.model_dump(mode="json") for t in tasks]), cfg,
+                                 durability="sync")
+            storage.finish(key, {"version": state["version"]})
+            for item in state["tasks"]:
+                if item["status"] != prior[item["task_id"]] or item["task_id"] == review.task_id:
+                    task = Task.model_validate(item).public()
+                    ran = prior[task["task_id"]] != task["status"] and task["status"] in ("completed", "failed")
+                    storage.log(workflow_id, "task", task_id=task["task_id"], agent=task["capability"],
+                                outcome=task["status"], action=review.action if task["task_id"] == review.task_id else None,
+                                version=state["version"], duration_ms=task["duration_ms"] if ran else None,
+                                error=task["error"], model_calls=0, tool_invocations=task["tool_invocations"] if ran else 0,
+                                cache_hit=task["cache_hit"] if ran else None)
         return snapshot(workflow_id, state)

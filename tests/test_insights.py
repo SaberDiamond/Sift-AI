@@ -12,7 +12,7 @@ from app.consultant import ConsultantAgent
 from app.main import ConsultantRuntime, app, get_runtime
 from app.providers import ProviderResult
 from app.schemas import TokenUsage
-from tests.test_milestone1 import CASE, PLAN
+from tests.test_milestone1 import approved_case, PLAN
 
 
 def record(key, text, kind="review", origin="direct"):
@@ -44,7 +44,7 @@ class InsightTests(unittest.TestCase):
     def start(self, count=1):
         plan = dict(PLAN, workstreams=PLAN["workstreams"] * count)
         self.provider.generate.return_value = ProviderResult(json.dumps(plan), TokenUsage())
-        response = self.client.post("/api/workflows", params={"workspace_id": self.workspace}, json=CASE)
+        response = self.client.post("/api/workflows", params={"workspace_id": self.workspace}, json=approved_case())
         self.url = "/api/workflows/" + response.json()["workflow_id"] + "/review"
         self.version = 1
 

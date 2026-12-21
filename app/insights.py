@@ -20,6 +20,7 @@ class Feedback(StrictModel):
 
 class Insights(StrictModel):
     capability: Literal["customer_insights"]
+    retain_unmatched: bool = Field(default=False, strict=True)
     dataset: ShortText | None = Field(default=None, max_length=100)
     records: list[Feedback] = Field(default_factory=list, max_length=100)
     document_task: str | None = Field(default=None, pattern=r"^t[1-8]$")

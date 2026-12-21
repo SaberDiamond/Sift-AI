@@ -15,7 +15,7 @@ from app.providers import ProviderResult
 from app.schemas import TokenUsage
 from app.tasks import Task
 from tests.test_insights import SAMPLE
-from tests.test_milestone1 import CASE, PLAN
+from tests.test_milestone1 import approved_case, PLAN
 
 
 def option(name, ref, impact=4, feasibility=3, trade="Engineering time"):
@@ -48,7 +48,7 @@ class DecisionTests(unittest.TestCase):
         app.dependency_overrides[get_runtime] = lambda: runtime
         self.addCleanup(app.dependency_overrides.clear)
         self.wid = self.client.post("/api/workflows", params={"workspace_id": self.workspace},
-                                    json=CASE).json()["workflow_id"]
+                                    json=approved_case()).json()["workflow_id"]
         self.url = "/api/workflows/" + self.wid
         self.version = 1
 
@@ -79,7 +79,7 @@ class DecisionTests(unittest.TestCase):
         self.finish()
         pool = self.client.get(self.url + "/evidence").json()
         brief = self.brief(demo_options())
-        self.assertEqual(brief["outcome"], "shortlist")
+        self.assertEqual(brief["outcome"], "conditional")
         self.assertEqual(brief["evidence"], pool["evidence"])
         self.assertEqual([a["option"]["option_id"] for a in brief["recommendations"]],
                          ["Notification", "Delivery"])
@@ -115,13 +115,22 @@ class DecisionTests(unittest.TestCase):
         self.brief(demo_options(), 409)
         self.assertEqual(self.client.get(self.url + "/evidence").status_code, 409)
 
-    def test_one_supported_option_is_not_a_shortlist(self):
+    def test_one_supported_option_is_conditional_with_assumed_cost(self):
         self.finish()
         options = demo_options()
         options[0]["counterevidence"] = ["t1.source0"]
         result = self.brief(options)
-        self.assertEqual(result["recommendations"], [])
-        self.assertIn("Insufficient evidence", result["text"])
+        self.assertEqual(result["outcome"], "conditional")
+        self.assertEqual([r["option"]["option_id"] for r in result["recommendations"]], ["Delivery"])
+        self.assertIn("Verify assumed", result["text"])
+
+    def test_single_verified_option_and_unsupported_conflict(self):
+        self.finish()
+        single = self.brief([option("Pilot", "t1.value")])
+        self.assertEqual(single["outcome"], "recommended")
+        self.assertEqual(len(single["recommendations"]), 1)
+        self.assertEqual(self.brief([option("Mixed", "t3.theme0")])["outcome"], "insufficient_evidence")
+        self.assertEqual(self.brief([option("Weak", "t3.theme1")])["outcome"], "conditional")
 
     def test_three_option_limit_and_source_deduplication(self):
         self.finish()
@@ -131,7 +140,8 @@ class DecisionTests(unittest.TestCase):
         options[1]["support"].extend(["t1.value", "t1.source0"])
         brief = self.brief(options)
         self.assertEqual(len(brief["recommendations"]), 3)
-        self.assertEqual(brief["alternatives"][0]["option"]["option_id"], "Small")
+        self.assertEqual(brief["recommendations"][0]["option"]["option_id"], "Small")
+        self.assertEqual(brief["recommendations"][0]["outcome"], "recommended")
         delivery = next(a for a in brief["recommendations"] if a["option"]["option_id"] == "Delivery")
         self.assertIn("coverage 1/3", delivery["reason"])
 

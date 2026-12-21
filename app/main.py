@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from time import monotonic
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -13,13 +13,13 @@ from app.config import ConfigurationError, REPOSITORY_ROOT, load_settings
 from app.consultant import ConsultantAgent, InvalidPlanError
 from app.providers import GeminiProvider, ProviderError
 from app.schemas import PlanRequest, PlanResponse, TokenUsage
-from app.usage import UsageLogger, UsageLogError
-from app import workflow, documents, decision
+from app.usage import UsageLogger, UsageLogError, estimate
+from app import workflow, documents, decision, reasoning, discovery, preferences, storage
 from langsmith import tracing_context
 from app.tasks import Review, ReviewConflict, Verify
 
 app = FastAPI(title="Sift-AI", version="0.1.0")
-usage_logger = UsageLogger(REPOSITORY_ROOT / "logs")
+usage_logger = UsageLogger(REPOSITORY_ROOT / ".sift-data" / "logs")
 
 
 @dataclass(frozen=True)
@@ -41,12 +41,17 @@ def get_runtime() -> ConsultantRuntime:
 @app.exception_handler(RequestValidationError)
 async def invalid_request(request: Request, __: RequestValidationError) -> JSONResponse:
     # FastAPI's default detail can echo the submitted case. Return no input data.
+    if (request.url.path.startswith(("/api/cases", "/api/preferences", "/api/consultant/plan"))
+            or request.url.path == "/api/workflows"):
+        return JSONResponse(status_code=422, content={"error": "invalid_request"})
     if request.url.path.startswith("/api/workspaces"):
         return JSONResponse(status_code=422, content={"error": "invalid_workspace_request"})
     if request.url.path.endswith(("/brief", "/evidence")):
         return JSONResponse(status_code=422, content={"error": "invalid_comparison"})
     if request.url.path.endswith("/review"):
         return JSONResponse(status_code=422, content={"error": "invalid_review"})
+    if request.url.path.endswith("/reason"):
+        return JSONResponse(status_code=422, content={"error": "invalid_reasoning_approval"})
     return JSONResponse(status_code=422, content={
         "error": "invalid_request",
         "message": "Provide a case of 20–20000 characters and at most 20 nonempty constraints of up to 1000 characters. Unknown fields are rejected.",
@@ -75,10 +80,114 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.exception_handler(discovery.DiscoveryFailure)
+async def discovery_failure(_: Request, exc: discovery.DiscoveryFailure):
+    outcome, details = exc.args
+    return JSONResponse(status_code=502, content={"error": outcome, **details})
+
+
+@app.exception_handler(discovery.NumericalReviewRequired)
+async def numerical_review(_: Request, exc: discovery.NumericalReviewRequired):
+    return JSONResponse(status_code=409, content={"error": "numerical_review_required", "detail": str(exc)})
+
+
+@app.exception_handler(ReviewConflict)
+async def stale(_: Request, exc: ReviewConflict):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.get("/api/preferences")
+def read_preferences() -> dict[preferences.Agent, dict[str, str]]:
+    return preferences.load()
+
+
+@app.put("/api/preferences/{agent}")
+def write_preferences(agent: preferences.Agent, request: preferences.Preferences) -> preferences.Preferences:
+    return preferences.save(agent, request)
+
+
+@app.get("/api/workflows/{workflow_id}/configuration")
+def configuration(workflow_id: UUID):
+    settings = preferences.read_snapshot(str(workflow_id))
+    if settings is None:
+        raise HTTPException(404, "Unknown configuration")
+    return settings
+
+
+@app.get("/api/cases")
+def list_cases():
+    return storage.cases()
+
+
+@app.get("/api/cases/{case_id}/activity")
+def case_activity(case_id: UUID):
+    try:
+        return storage.events(str(case_id))
+    except KeyError:
+        raise HTTPException(404, "Unknown case") from None
+
+
+@app.get("/api/cases/{case_id}/plan")
+def read_plan(case_id: UUID) -> PlanResponse:
+    discovery.current(case_id)
+    plan = storage.read(f"plan:{case_id}")
+    if not plan:
+        raise HTTPException(404, "No saved plan")
+    return PlanResponse.model_validate(plan)
+
+
+@app.post("/api/cases", response_model=discovery.CaseView, response_model_exclude_none=True)
+def describe_case(request: PlanRequest, runtime: ConsultantRuntime = Depends(get_runtime),
+                  idempotency_key: UUID | None = Header(None)):
+    return discovery.start(request, runtime, idempotency_key)
+
+
+@app.get("/api/cases/{case_id}", response_model=discovery.CaseView, response_model_exclude_none=True)
+def get_case(case_id: UUID):
+    return discovery.view(discovery.current(case_id))
+
+
+@app.post("/api/cases/{case_id}/answers", response_model=discovery.CaseView, response_model_exclude_none=True)
+def answer(case_id: UUID, request: discovery.Answer, runtime: ConsultantRuntime = Depends(get_runtime)):
+    return discovery.update(case_id, request, runtime)
+
+
+@app.put("/api/cases/{case_id}/brief", response_model=discovery.CaseView, response_model_exclude_none=True)
+def correct_brief(case_id: UUID, request: discovery.Correction):
+    return discovery.update(case_id, request)
+
+
+@app.post("/api/cases/{case_id}/approve", response_model=discovery.CaseView, response_model_exclude_none=True)
+def approve_brief(case_id: UUID, request: discovery.Approval):
+    return discovery.update(case_id, request)
+
+
+@app.exception_handler(discovery.UnknownCase)
+async def unknown_case(_: Request, __: discovery.UnknownCase):
+    return JSONResponse(status_code=404, content={"detail": "Unknown case"})
+
+
+# Brief versions are immutable after approval. Reuse planning across both routes.
 @app.post("/api/consultant/plan", response_model=PlanResponse)
 def propose_plan(
-    request: PlanRequest, runtime: ConsultantRuntime = Depends(get_runtime)
+    request: discovery.PlanInput, runtime: ConsultantRuntime = Depends(get_runtime)
 ) -> PlanResponse | JSONResponse:
+    with discovery.lock:
+        case = discovery.approved(request, runtime.model)
+        key = f"plan:{request.case_id}"
+        saved = storage.read(key)
+        if saved:
+            return PlanResponse.model_validate(saved)
+        storage.reserve(key, str(request.case_id), "planning")
+        result = generate_plan(case, runtime)
+        if isinstance(result, PlanResponse):
+            storage.finish(key, result.model_dump())
+        else:
+            storage.failed(key)
+        return result
+
+
+def generate_plan(case, runtime):
     request_id = str(uuid4())
     started = monotonic()
     usage = TokenUsage()
@@ -86,7 +195,7 @@ def propose_plan(
     plan = None
     diagnostics = {}
     try:
-        plan, usage = runtime.agent.propose(request)
+        plan, usage = runtime.agent.propose(case)
     except InvalidPlanError as exc:
         outcome = "invalid_plan"
         usage = exc.usage
@@ -94,11 +203,15 @@ def propose_plan(
         outcome = "provider_error"
         diagnostics = {"provider_http_status": exc.status, "provider_category": exc.category}
 
+    duration = max(0, round((monotonic() - started) * 1000))
+    storage.log(case["case_id"], "planning", agent="consultant", duration_ms=duration,
+                estimated_cost_usd=estimate(usage), cache_hit=False,
+                outcome=outcome, usage=usage.model_dump(), model_calls=1, **diagnostics)
     runtime.logger.record(
         request_id=request_id,
         model=runtime.model,
         outcome=outcome,
-        duration_ms=max(0, round((monotonic() - started) * 1000)),
+        duration_ms=duration,
         usage=usage,
         **diagnostics,
     )
@@ -113,7 +226,7 @@ def propose_plan(
 
 
 @app.post("/api/workflows", response_model=None)
-def start_workflow(request: PlanRequest, runtime: ConsultantRuntime = Depends(get_runtime),
+def start_workflow(request: discovery.PlanInput, runtime: ConsultantRuntime = Depends(get_runtime),
                    workspace_id: UUID | None = None):
     workspace = str(workspace_id) if workspace_id else None
     if workspace:
@@ -121,7 +234,8 @@ def start_workflow(request: PlanRequest, runtime: ConsultantRuntime = Depends(ge
     proposal = propose_plan(request, runtime)
     if isinstance(proposal, JSONResponse):
         return proposal
-    return workflow.start(proposal, workspace) | {"proposal": proposal}
+    case = discovery.approved(request, runtime.model)
+    return workflow.start(proposal, workspace, case) | {"proposal": proposal}
 
 
 @app.get("/api/workflows/{workflow_id}")
@@ -162,12 +276,33 @@ def workflow_evidence(workflow_id: UUID) -> decision.Catalog:
     return decision_inputs(workflow_id)[0]
 
 
+@app.get("/api/workflows/{workflow_id}/decisions")
+def decisions(workflow_id: UUID):
+    pool, _ = decision_inputs(workflow_id)
+    return storage.decision_history(str(workflow_id), pool)
+
+
 @app.post("/api/workflows/{workflow_id}/brief")
 def decision_brief(workflow_id: UUID, request: decision.Comparison) -> decision.DecisionBrief:
     pool, planning = decision_inputs(workflow_id)
     if request.version != pool.version:
         raise HTTPException(409, "Refresh the evidence catalog before comparing options.")
-    return decision.synthesize(pool, planning, request)
+    result = decision.synthesize(pool, planning, request)
+    storage.save_decision(str(workflow_id), "local", preferences.digest(pool.model_dump()), result)
+    return result
+
+
+@app.post("/api/workflows/{workflow_id}/reason", response_model=reasoning.ReasoningResult,
+          responses={502: {"model": reasoning.ReasoningErrorResponse}})
+def reason(workflow_id: UUID, request: reasoning.Approval, runtime: ConsultantRuntime = Depends(get_runtime)):
+    try:
+        return reasoning.run(str(workflow_id), request, runtime)
+    except KeyError:
+        raise HTTPException(404, "Unknown workflow") from None
+    except ReviewConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except reasoning.ReasoningFailed as exc:
+        return JSONResponse(status_code=502, content={"error": "reasoning_failed", "events": exc.events})
 
 
 @app.exception_handler(documents.DocumentError)

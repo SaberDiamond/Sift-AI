@@ -4,21 +4,236 @@ evidence. The human approves tasks and makes the final decision.
 
 ## Current scope and verification
 
-- **Live-verified once:** Gemini returned a validated Consultant plan for a
-  fictional case before the Consultant instructions were revised.
-- **Offline tested:** LangGraph approval and execution, local document indexing,
-  mocked search, feedback analysis, calculation, evidence checks and decision
-  briefs. The current end-to-end workflow and Brave Search have no live verification.
-- **Current reasoning boundary:** Gemini proposes the initial plan. Research
-  retrieves excerpts, Customer Insights uses English-language rules, and
-  Python ranks reviewer-supplied options and evidence links. The backend
-  does not yet propose final candidates or interpret specialist results with an LLM.
-- **Local MVP:** One trusted reviewer, in-memory workflow checkpoints and
-  workspace-scoped SQLite indexes. No dashboard or multi-user access controls.
+The core backend is implemented for a single trusted reviewer. It uses
+LangGraph for human approvals and task execution, local SQLite for case
+recovery and workspace-scoped document indexes, and Gemini for reasoning.
+
+- **Live verification passed** for Case Discovery and investigation planning
+  on the fictional RillRoster case. The reviewer removed an unsupported
+  baseline and corrected assumptions before approving the brief for planning.
+  Research and Customer Insights reasoning each passed separate live checks
+  using fictional inputs. These checks did not exercise live Brave Search.
+- **Offline tests passed** for workflow recovery, saved preferences, approval
+  gates, document indexing, mocked search, feedback analysis, calculations,
+  numerical review, evidence checks and the latest decision synthesis refinements.
+- **Pending live verification** includes the revised synthesis validator,
+  Brave Search and the full end-to-end workflow. The last synthesis response
+  failed local validation at `options[0].risk` before the validator was refined.
+- **Frontend work has not started.** The React dashboard and 3D office are
+  unimplemented. This local MVP lacks multi-user access controls.
 
 See [setup](#setup-and-run), [offline checks](#offline-checks) and the
 [V1 PRD](docs/Multi_Agent_Decision_Platform_PRD_v1.md). The PRD describes
 the target product, including features beyond this implementation.
+
+## Dashboard integration and restart recovery
+
+Use a single server process. The synchronous LangGraph saver in
+`app/storage.py` uses Python SQLite, LangGraph's typed serializer, distinct
+discovery and workflow namespaces, full checkpoints and pending writes.
+It supports the operations these graphs use. No additional package is needed.
+State shares the ignored `.sift-data/preferences.sqlite3` database with
+configuration snapshots. Workspace documents stay in separate SQLite files.
+Treat these local files as private, trusted application data.
+
+| Dashboard operation | Read-only request | Important fields |
+| --- | --- | --- |
+| Previous cases | `GET /api/cases` | Array ordered by update time with case ID, title, status, version, workspace, linked workflow ID/status/version, latest decision ID, timestamps and recovery flags |
+| Open discovery | `GET /api/cases/{id}` | Brief, outstanding questions, effective preferences and case version |
+| Reopen proposal | `GET /api/cases/{id}/plan` | Original validated proposal, request ID and historical usage. Returns 404 before planning |
+| Agent timeline | `GET /api/cases/{id}/activity` | Ordered events with IDs and timestamps, plus pending or interrupted operations |
+| Resume task review | `GET /api/workflows/{id}` | Current task assignments, approvals, results, status and workflow version |
+| View decisions | `GET /api/workflows/{id}/decisions` | Newest first. Each has decision ID, kind, creation time, stale flag and result. Local results are briefs. Reasoning results contain a brief and interpretations |
+
+The proposal request ID becomes the workflow ID at workflow creation.
+Decision IDs identify distinct saved results. Repeated cache hits leave the
+original decision metadata intact. Use the activity timeline for later usage.
+Workspace revision changes block access with HTTP 409. An expired research
+source changes the evidence fingerprint, so history returns a stale marker
+and null result. The case list contains navigation metadata only.
+
+Send a unique UUID as the optional `Idempotency-Key` header on `POST /api/cases`.
+Reuse that key and identical input only for recovery of the same submission.
+Without a key, another POST creates another case. On reload, read saved
+state before taking any action. Versioned answers, reviews, validated plans
+and reasoning outputs are persisted. The service reserves operations before
+external calls and review execution. Ambiguous in-flight operations after
+a crash are flagged as interrupted and blocked from automatic replay. They
+need human reconciliation. This does not guarantee exactly-once execution
+by a remote provider. No automatic recovery worker or retry loop runs.
+
+For React, poll activity while a request is outstanding. Display recorded
+agent, task, stage, outcome, elapsed time, token usage, cache and tool data
+where available. The server exposes start events for specialist execution,
+review actions and final outcomes. A pending operation can be interrupted,
+so check its status before displaying an active agent. For a later office
+view, use those same events and task IDs for workstation interactions.
+Physical movement and idle locations would be presentation choices.
+No browser UI, streaming transport or 3D implementation is included.
+Use a same-origin development proxy for React.
+
+## Start here — Case Discovery and approval
+
+This replaces raw case submission to the two planning endpoints. Use one
+trusted local reviewer and a single server process. See `/docs` for the
+request schemas. Each response returns the current version. Case versions
+and workflow task versions are separate.
+
+1. Send the description to `POST /api/cases`. Include strategy instructions
+   in the same input. The Consultant returns a draft without proposing tasks.
+
+   ```json
+   {
+     "case": "Help rotating shift workers avoid missed starts. Prioritize retention, use RICE and keep the brief concise.",
+     "constraints": ["Preserve urgent alerts"]
+   }
+   ```
+
+2. Read `case_id`, `version`, `status`, `brief`, `questions` and
+   `effective_preferences`. Use `GET /api/cases/{case_id}` to resume.
+   A `clarifying` case offers up to three questions and provisional fallback
+   assumptions. A `review` case is ready for inspection. Check the problem,
+   primary and secondary objectives, constraints, success criteria, evidence
+   inventory, gaps, assumptions and strategy. Reported evidence is context
+   only. Users must still approve retrieval or analysis to establish support.
+3. Send a conversational reply to `POST /api/cases/{case_id}/answers`, e.g.
+   `{"version":1,"answer":"Focus on night staff. We have a survey but no attendance history."}`.
+   Each description or reply uses one structured Consultant generation.
+   The graph carries the current brief and question history, excluding raw chat.
+   Exact repeated questions become assumptions for review. A paraphrase can
+   still recur. To correct locally, send `PUT /api/cases/{case_id}/brief` with
+   the latest `version` and the entire corrected `brief`. This replaces the
+   draft and clears outstanding questions. It grants no approval.
+4. Send `POST /api/cases/{case_id}/approve` with
+   `{"version":2,"approve":true,"accept_assumptions":true}` only after reviewing
+   the displayed assumptions and fallbacks. Omit `accept_assumptions` when
+   there are none. If `requires_numerical_review` is true, display the
+   `review_flags` and require explicit acknowledgement before including
+   `"confirm_numerical_review":true`. Otherwise approval returns HTTP 409
+   with `error: numerical_review_required`. Approval freezes the brief.
+   Start a new case to change it.
+5. Send the approved reference to `POST /api/workflows` (optionally with
+   `?workspace_id={workspace_id}`). Use the actual ID and approved version.
+
+   ```json
+   {"case_id":"02cc04b9-59ec-46ec-b60d-cf80c2ceb2f7","version":3}
+   ```
+
+   Optionally preview the plan first at `POST /api/consultant/plan` using the
+   same body. Both routes reuse the first valid proposal for this case.
+   Proposal usage describes its original generation. Reopening a workflow
+   returns its current task state. It cannot reset approvals or change its
+   workspace. A stale version or missing approval returns 409. The workflow
+   pauses for **separate task review**. See the review examples below.
+6. Review workflow tasks, then read the evidence and generate a local
+   comparison or explicitly authorize optional reasoning. Render all user,
+   document and model strings as untrusted plain text.
+
+### Agent settings and reproducibility
+
+Read `GET /api/preferences`. Replace a single agent's preferences using
+`PUT /api/preferences/{agent}`. Supported names are `consultant`, `research`,
+`customer_insights`, `document` and `data`. Send `{}` to reset that agent.
+
+```json
+{
+  "methodology": "RICE",
+  "response_style": "Concise",
+  "strategic_priority": "Retention",
+  "instructions": "Challenge assumptions about switching costs."
+}
+```
+
+Core safeguards always apply. Under `brief.strategy`, agent-specific fields
+override `general` fields, followed by saved settings and then default
+behavior. The resolver snapshots saved preferences at case creation so
+later edits affect new cases. Inspect and correct extracted instructions
+before approval. Free-text interpretation remains model-dependent.
+
+Planning receives relevant guidance for workstreams. Specialists receive
+only their resolved preferences. Data and Document preferences guide task
+design only. Python still owns arithmetic, retrieval bounds, scoring and
+permissions. Methodology preferences guide analysis and cannot enable a
+new scoring formula, tool, automatic execution or unsupported numerical data.
+Uploaded evidence never enters the preference resolver.
+
+SQLite stores preferences and frozen workflow configurations under
+`.sift-data/preferences.sqlite3`. `GET /api/workflows/{workflow_id}/configuration`
+returns the model, defaults version, effective settings, hashes and timestamp.
+Per-agent hashes participate in reasoning cache keys. Avoid storing sensitive
+content in preferences. They persist locally in plaintext and relevant
+guidance is sent to the configured provider. Settings, snapshots and document
+indexes survive restart, as do active cases, proposals, workflow checkpoints,
+decision history and validated reasoning outputs. No server-side authentication or tenant isolation is
+provided for this single-reviewer MVP.
+
+## Milestone 4B — approved reasoning after investigations
+
+The original review, local analysis and `/brief` paths remain independent.
+To retain feedback outside the local topic list, set `retain_unmatched` to
+true on the Customer Insights assignment before approving it. This only
+preserves eligible inputs for later interpretation.
+
+After reviews and verification finish, inspect the workflow and evidence.
+Only with authorization to transmit the planning context and eligible
+evidence to Gemini, submit `POST /api/workflows/{workflow_id}/reason`.
+Example for version 9, with completed Research and Customer Insights tasks
+
+```json
+{
+  "version": 9,
+  "approve_evidence_synthesis": true,
+  "specialist_tasks": ["t1", "t3"],
+  "allow_feedback_transfer": true
+}
+```
+
+- The Consultant receives the planning summary, evidence catalog (including
+  excerpts and source identifiers) and specialist interpretations. An empty
+  task list requests Consultant synthesis alone. Any completed Customer
+  Insights task requires explicit feedback consent. Selected feedback tasks
+  send eligible text, including notes and linked passages. Review and redact
+  private inputs before authorizing. The flags are for a trusted local user.
+- `app/reasoning.py` checks the finished LangGraph checkpoint, version and
+  workspace revision. Its continuation runs up to three selected specialist
+  calls and one Consultant call, sequentially, with no automatic retries.
+  Only validated interpretations enter the next node. No search is repeated.
+  With no uncontested qualifying evidence, Python skips the Consultant call.
+- Research rates relevance and credibility and links conflicting snippets.
+  A conflict also puts dependent measurements and calculations on hold.
+  Customer Insights groups related statements, cites both sides and suggests
+  hypotheses. Follow `feedback_references` to the input record or passage.
+  Python counts unique supporting direct records, never individual people.
+  For example, chimes waking a baby and bells interrupting naps might suggest
+  quiet hours. That interpretation does not establish demand. Compatible
+  requirements such as preserving urgent calls appear in `complementary_sources`
+  and do not increase support counts. Genuine opposition remains a conflict.
+  Inspect `strategy.deferred` for reasons to hold other themes. A feedback
+  theme left unexplained appears in the brief's gaps.
+- `strategy.options` contains proposals. Only `brief.recommendations` passed
+  the local shortlist rules below. The Consultant estimates impact and
+  feasibility. Python resolves references and calculates scores. Read
+  `brief.text` alongside the evidence. Reviewers must still check relevance,
+  omitted conflicts and interpretation. Judgments can mention dates, versions
+  and planning labels. Numbered source labels such as “source zero” must
+  match a unique structured citation ending in `.source0`. The workflow
+  checks those citations against eligible evidence. Measurements and record
+  counts still come from structured evidence. English text checks reject
+  common quantitative claims but cannot prove a date or interpretation.
+- `app/reasoning_contracts.py` defines the instructions and Pydantic contracts.
+  Invalid output or provider failure stops the run with sanitized events.
+  An in-memory cache holds up to 128 validated outputs, backed by SQLite.
+  Keys include workflow, version, task, model, agent configuration, instructions
+  and context digest. Freshness and references are checked on reuse.
+- The workflow task view reports tool invocations and applicable local cache
+  hits. Reasoning `events` report agent, task, outcome, duration, model calls,
+  token metadata, cache hit and estimated cost. The outer `model_calls` counts
+  this request. The nested brief reports zero for its local scoring step.
+  The initial plan is logged separately. Optional `GEMINI_INPUT_USD_PER_MILLION`
+  and `GEMINI_OUTPUT_USD_PER_MILLION` set flat token rates for the configured
+  model. Estimates include reported thinking tokens. Missing rates or input
+  and output counts yield null. Local hits cost zero. Estimates exclude
+  external search fees, discounts and tiered pricing.
 
 ## Milestone 4A — compare options after execution
 
@@ -80,15 +295,22 @@ confidence. Test the assumption that reliable order data is available.
   calculations using only assumed inputs cannot independently support a choice.
   A document excerpt is source material, not an independently checked fact.
 - Known mixed feedback, conflicting verified values for an identical metric,
-  explicit counterevidence and unknown references put an option on hold.
+  qualifying counterevidence and unknown references put an option on hold.
   Set `counterevidence` to a list of opposing evidence IDs. The local rules
   cannot identify all semantic contradictions or verify a reviewer’s mapping.
 - Scores use 3 × impact + 2 × feasibility (each estimated 1–5), plus 2 for
   limited or 4 for moderate confidence (directly cited human-verified number),
   plus up to 3 distinct sources. This fixed heuristic favors expected impact.
-  It does not measure probability or expected revenue. Ties use option ID.
-  The best two or three qualifying options advance. With fewer than two,
-  the outcome is `insufficient_evidence` and the shortlist is empty.
+  It does not measure probability or expected revenue. Up to three options
+  advance, ordered by readiness, descending score and then option ID.
+- One option is enough. Each assessment has an outcome. The overall brief
+  takes the leading option's outcome. `recommended` means the evidence supports
+  proceeding to human review of the proposed action. A directly verified
+  number or at least two distinct supporting sources can qualify.
+  `conditional` flags limited corroboration, assumed calculation inputs,
+  complementary requirements or unresolved secondary counterevidence.
+  `insufficient_evidence` means no defensible option passed. These are
+  heuristics. Check source independence and relevance before acting.
 - Briefs reuse existing results without rerunning specialists. Each request
   rechecks freshness and scores locally. It makes zero model calls. Complex
   disagreements are referred for investigation rather than sent to Gemini.
@@ -156,14 +378,14 @@ tasks do not run. Missing document evidence skips the dependent analysis.
   are hypotheses. The projection makes no final recommendation or Gemini call.
 - Analysis accepts up to 100 uniquely identified records of 1,000 characters
   each and up to five retrieved passages per task. Use de-identified data.
-  Workflow checkpoints hold submitted records in memory. The local plaintext
+  Workflow checkpoints retain submitted records on disk. The local plaintext
   workspace cache retains source-linked excerpts, including excluded material.
   The cache key covers the full assignment, passages and analysis version.
   Workspace document changes clear cached findings. Changed JSON datasets
   get a new key. Old entries have no automatic expiry.
 - Classification is heuristic. Negation, sarcasm, multi-topic sentences and
   missing context can produce errors. Review original sources. Unmatched text
-  yields no theme. No supported theme returns `no_evidence`. There is no
+  yields no theme. By default no supported theme returns `no_evidence`. This local step has no
   statistical sentiment estimate, LLM analysis, external feedback transfer,
   customer-count inference or autonomous decision-making.
 
@@ -210,13 +432,13 @@ the revision unchanged. Workflows bound to an older revision return HTTP 409
 on inspection or resume to prevent stale evidence reuse. Recreate them only
 with authorization for any new planning calls. If index settings change,
 create a new workspace and upload the originals. Document storage persists
-across restarts. LangGraph review checkpoints remain process-local.
+across restarts, including the associated review checkpoints.
 
 ### Approved document to calculation example
 
 Upload a fictional report containing “Annual benefit USD 150.” Start a case
-using `POST /api/workflows?workspace_id={workspace_id}` with the normal planning
-body. Only the submitted case and constraints go to the Consultant. The workflow
+using `POST /api/workflows?workspace_id={workspace_id}` with the approved case
+reference. Planning does not read workspace documents. The workflow
 binds its workspace at creation. A task cannot override that workspace.
 
 For two proposed tasks use these separate review bodies at the current version.
@@ -249,8 +471,8 @@ against the original task's findings without adding an agent conversation.
   links or scripts are run. Parsing is local and not isolated in a separate
   security sandbox. File limits do not guarantee a bound on PDF decompression.
 - Databases and cached excerpts are plaintext. Deletion invalidates application
-  access, not forensic recovery. Old in-memory checkpoints can retain copies
-  until restart. No automatic expiry, backup or cross-workspace reuse.
+  access. Old checkpoints, decisions and cached results can retain copies
+  on disk indefinitely. There is no automatic purge, backup or cross-workspace reuse.
 
 ## Milestone 2B — research and calculations
 
@@ -258,12 +480,12 @@ The [V1.1 PRD](docs/Multi_Agent_Decision_Platform_PRD_v1.md) separates planning,
 human approval and specialist execution. The original planning endpoint remains
 available. Use the workflow endpoint instead of calling both for the same case.
 
-1. `POST /api/workflows` accepts the same case and constraints as the planning
-   endpoint. It makes one Consultant call, validates the plan and records usage
+1. `POST /api/workflows` accepts the same approved reference as the planning
+   endpoint. On a cache miss it makes one Consultant call, validates the plan and records usage
    through the existing handler. A provider or validation failure creates no
    workflow. Live planning requires approval.
 2. `app/workflow.py` turns each workstream into a numbered proposal (`t1`–`t8`).
-   LangGraph pauses at a human review interrupt using an in-memory checkpoint
+   LangGraph pauses at a human review interrupt using a SQLite checkpoint
    keyed by the returned workflow ID. Keep the initial proposal for its full
    context. `GET /api/workflows/{workflow_id}` returns the current version,
    review status and tasks without calling Gemini.
@@ -384,8 +606,8 @@ Results use floating-point arithmetic and consume zero model tokens.
 
 Run locally with one process and a trusted reviewer. There is no identity or
 multi-user authorization layer. Keep workflow IDs private. Checkpoints retain
-task data in process memory until restart, with no cross-process recovery or
-expiry. Tracing is disabled for graph calls. No dashboard or A2A protocol
+task data across restarts without automatic expiry.
+Tracing is disabled for graph calls. No dashboard or A2A protocol
 is included. Offline tests use fake providers.
 
 ## Milestone 1 — propose a plan
@@ -403,11 +625,12 @@ decline tasks. The standalone planning endpoint stops at the proposal.
 
 ### How it works
 
-1. A client submits a case and optional constraints to `POST /api/consultant/plan`.
+1. A client submits a case and optional constraints to `POST /api/cases`.
 2. FastAPI validates the request. Cases must contain 20–20,000 characters after
    trimming whitespace. Up to 20 constraints are allowed, each 1–1,000 characters.
    Unknown fields are rejected.
-3. The Consultant Agent sends a planning instruction and the case to Gemini.
+3. After discovery and explicit approval, `POST /api/consultant/plan` sends
+   the reviewed brief and resolved planning guidance to Gemini on a cache miss.
 4. Gemini is asked for JSON matching the plan schema. The backend independently
    validates the returned JSON before returning it to the client.
 5. A local usage record captures the outcome, elapsed time, and available token
@@ -423,6 +646,8 @@ does not establish factual accuracy or guarantee sound business advice.
 | File | Responsibility |
 | --- | --- |
 | `app/main.py` | HTTP routes, dependencies, safe error responses, and usage recording |
+| `app/discovery.py` | Versioned brief review and clarification checkpoints |
+| `app/preferences.py` | Preference resolution, local settings and workflow snapshots |
 | `app/config.py` | Explicit repository-local configuration loading |
 | `app/schemas.py` | Request, plan, response, and token-usage contracts |
 | `app/consultant_instructions.py` | Strategy, evidence and human review guidance |
@@ -454,7 +679,7 @@ request bodies, or command-line arguments. Never commit `.env`.
 Git ignores `.env`, `.env.*` (except the blank `.env.example`), `.venv`, and `logs/`.
 Ignore rules do not protect files that someone has already tracked or force-added.
 
-The application reads `.env` only when serving a planning request. `/health` does
+The application loads Gemini settings for discovery, planning and reasoning routes. `/health` does
 not read configuration or contact Gemini. No actual key is required by the tests.
 
 ### Installation and compatibility status
@@ -508,7 +733,7 @@ milestone. There is no CORS allowance configured.
 `GET /health` reports process liveness only; it does not verify a key, model,
 provider connection, or log-directory permissions. `/docs` provides the API schema.
 
-Example request body for `POST /api/consultant/plan`:
+Example request body for `POST /api/cases`:
 
 ```json
 {
@@ -517,12 +742,24 @@ Example request body for `POST /api/consultant/plan`:
 }
 ```
 
-Submitting a valid planning request sends the case and constraints to Gemini and
+Submitting a valid discovery request sends the case and constraints to Gemini and
 may incur charges. It requires separate permission during assisted development.
 Avoid submitting confidential data without authorization.
 
-A successful response contains `request_id`, `status: "proposed"`, `plan`, and
-`usage`. No tasks are scheduled or executed by this endpoint.
+The discovery response contains the draft for review. A subsequent approved
+planning response contains `request_id`, `status: "proposed"`, `plan` and
+`usage`. Neither endpoint executes investigations.
+
+### Numerical review and diagnostics
+
+Discovery screens generated brief statements and clarification fallbacks.
+For example, a suggested 10% attendance baseline without user support becomes
+an evidence gap. Flags identify the original field, reason and action.
+`removed` means the figure was withheld. `review` means the user supplied
+or edited a statement that needs confirmation. Neither action establishes
+verified evidence. Check the revised draft before approval. The check uses
+text patterns and exact statement matching, so even a paraphrased target
+can require manual correction.
 
 ### Errors and usage tracking
 
@@ -530,18 +767,25 @@ A successful response contains `request_id`, `status: "proposed"`, `plan`, and
 | --- | --- |
 | 422 | Invalid request; input values are not echoed |
 | 503 | Missing/invalid server configuration or unavailable usage log |
-| 502 | Provider failure or output that fails plan validation |
+| 502 | Provider failure or invalid structured output |
+
+For invalid reasoning output, use the failing event's `validation_path`
+and `validation_reason` when present. For example, `options[0].risk` with
+`percentage` indicates a percentage in qualitative risk text. These
+diagnostics omit the rejected text. Keep measurements in validated evidence
+fields and use linked source IDs for qualitative claims.
 
 The provider has a 30-second HTTP timeout, one attempt, and an 8,192 output-token
 limit. The application does not retry provider failures or invalid plans.
 Truncated or blocked responses are rejected if they do not form a valid plan.
 These limits are not a monetary budget or a total-request deadline.
 
-Usage is appended to `logs/usage.jsonl`. Each entry contains timestamp, request
+New usage is appended to `.sift-data/logs/usage.jsonl`. Earlier logs are left
+untouched. Each entry contains timestamp, request
 ID, agent, provider, model, outcome, elapsed milliseconds, and input, output,
 thought, and total token counts when supplied by the provider. Missing metadata
 is `null`, never an invented zero. Token categories may not sum to the reported
-total. This milestone does not estimate prices or enforce a spending budget.
+total. Optional flat-rate estimates do not enforce a monetary spending budget.
 
 Logs contain no case text, constraints, generated plans, keys, or upstream error
 messages. Usage records are written for completed provider attempts, including
@@ -557,7 +801,11 @@ do not automatically resubmit. Process crashes can also lose a usage record.
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Tests cover input bounds, proposed plans, invalid output, safe provider errors,
+Tests include discovery through a single supported recommendation using the
+installed Gemini SDK with intercepted HTTP responses. They also cover the
+brief approval gate, assumption acceptance, case overrides, persistent
+snapshots, cache reuse, complementary and conflicting feedback, deferred
+themes, input bounds, proposed plans, invalid output, safe provider errors,
 missing configuration, explicit model selection, retry settings, unknown token
 counts, log failures, and exclusion of sensitive payloads from responses/logs.
 They mock providers or intercept the SDK transport, use fake settings, and do

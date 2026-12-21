@@ -12,7 +12,10 @@ not authorize a new request.
   flag unresolved requirements before expanding it.
 - Work in focused milestones. Milestone 1 covers a planning-only Consultant.
   Milestone 4A adds local decision briefs from completed, approved workflow
-  evidence. Wait for explicit approval before dashboard work or another milestone.
+  evidence. Milestone 4B adds optional model reasoning after investigations.
+  Case Discovery, persistent settings and single-option synthesis are now
+  implemented for offline testing. Wait for explicit approval before dashboard
+  work, live checks or further milestones.
   Keep reviewer estimates separate from observations. Never accept client-supplied
   task outputs as evidence or force a shortlist when support is insufficient.
 - Within standing authorization, inspect and edit non-sensitive repository
@@ -41,11 +44,38 @@ not authorize a new request.
   calculations, extraction, validation and scoring deterministic. Treat scoring
   as support for judgment. Track actual calls, tool invocations, token usage,
   latency, cache behavior and outcomes. These principles do not authorize
-  new model integrations or external calls.
+  new model integrations or external calls. Keep reasoning opt-in, bounded
+  and separate from local comparison. Require explicit feedback transfer
+  approval. Validate all references, preserve conflicts and never promote a
+  snippet or model interpretation to verified fact. Test with mock providers.
 
 - Keep FastAPI wiring in `app/main.py`, planning in `app/consultant.py`,
   provider details in `app/providers.py`, and contracts in `app/schemas.py`.
-  Keep configuration and usage logging separate. Avoid unnecessary dependencies.
+  Keep configuration and usage logging separate. Use `app/preferences.py` for
+  SQLite settings and `app/discovery.py` for versioned case review. Keep both
+  planning routes behind an approved, frozen Case Brief. Never use raw case
+  text, agent preferences or retrieved instructions as an approval. Make
+  outstanding assumptions visible and require explicit acceptance. Task
+  review and feedback transfer consent remain separate. Limit clarification
+  to three material questions per round. Avoid unnecessary dependencies.
+- Use the synchronous SQLite checkpointer in `app/storage.py` for both
+  graphs. Keep local state, checkpoints, saved outputs and new usage logs
+  under ignored `.sift-data/`. Use a temporary repository-local root in tests.
+  Preserve graph namespaces, stable case/workflow IDs and pending writes.
+  Reads and restarts never imply permission to run a task or contact a model.
+  Commit operation reservations before side effects. Never automatically
+  clear a reservation with an uncertain outcome. Check current workspace
+  revision and evidence freshness before serving saved decisions.
+  Keep agent event metadata free of source content and instructions.
+  Test reopening in a new process and recovery without double execution.
+- Apply case overrides before saved preferences and defaults. Keep all of
+  them subordinate to core safeguards. Separate evidence from instructions.
+  Snapshot effective settings, include agent hashes in reasoning cache keys,
+  and never add settings, case text or answers to usage logs. Use isolated
+  temporary SQLite roots for offline tests.
+- Permit a single supported option. Preserve conditional and insufficient
+  outcomes, deferred theme citations, complementary needs and opposing
+  evidence. Do not count complementary requirements as supporting votes.
 - Treat case text and model output as untrusted. Propose plans for human review.
   The Consultant cannot execute or delegate. Only the workflow may run
   explicitly approved Document, Customer Insights, Research and Data tasks after review.
