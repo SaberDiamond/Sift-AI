@@ -19,12 +19,79 @@ recovery and workspace-scoped document indexes, and Gemini for reasoning.
 - **Pending live verification** includes the revised synthesis validator,
   Brave Search and the full end-to-end workflow. The last synthesis response
   failed local validation at `options[0].risk` before the validator was refined.
-- **Frontend work has not started.** The React dashboard and 3D office are
-  unimplemented. This local MVP lacks multi-user access controls.
+- **Milestone 5B** extends React discovery and approval through task review,
+  agent activity, source-linked evidence and saved decisions. The browser
+  workflow was tested with mocked provider responses. The office is a static illustration.
+  This local MVP lacks multi-user access controls.
 
 See [setup](#setup-and-run), [offline checks](#offline-checks) and the
 [V1 PRD](docs/Multi_Agent_Decision_Platform_PRD_v1.md). The PRD describes
 the target product, including features beyond this implementation.
+
+## React workspace (Milestone 5B)
+
+Run FastAPI on loopback as described in [setup](#setup-and-run). In a second
+terminal from the repository root, run these commands with Node.js and npm
+(tested on Node 26.11.1). The install step is only needed on a fresh checkout.
+
+```sh
+cd frontend
+npm ci --ignore-scripts --cache .npm
+npm run dev
+```
+
+Open the loopback address Vite prints, normally http://127.0.0.1:5173.
+The development proxy sends relative `/api` requests to 127.0.0.1:8000.
+Keep credentials in the backend only. Vite environment file loading is disabled.
+Production hosting would require a same-origin API proxy and SPA route fallback.
+
+- Home shows an office concept and recent cases. Cases supports title search
+  and reopening. Workspace creates a case or resumes `/workspace/:id`.
+  Agents links to case activity. Settings saves per-agent preferences for
+  future cases. Resetting a preference leaves existing snapshots intact.
+- **Start discovery** and **Send reply** send input to Gemini through FastAPI
+  and can consume quota. Opening a case, editing and approving do not.
+  The tab retains a description digest and UUID for unresolved creation attempts.
+  Check the case library first if a response is lost. No automatic paid retries.
+- The current conversation is transient. Reopening restores the saved brief,
+  outstanding questions, activity and review flags. A full correction clears
+  questions. Resolve conflicts by reloading the saved version. Approval locks
+  the brief without starting planning or executing tasks.
+
+### From case approval to a decision
+
+1. In Knowledge Base, create a workspace and index PDF, TXT or Markdown
+   files locally. Pick the workspace before requesting a plan if you need
+   documents or customer feedback. The selector combines saved case links
+   and IDs remembered in this browser. Keep the URL or UUID for unlinked
+   indexes. Changing indexed content blocks previously linked workflows.
+   Use a separate workspace for a new document revision if you need both.
+2. Approve the case brief, then open Investigation plan. Confirm planning
+   to send the brief and preferences to Gemini. This binds the plan to the
+   chosen workspace. Navigation and reopening use read-only requests.
+3. Assign specialists to unassigned workstreams. Revise the output and task
+   inputs, save, then approve dependencies first. The last review, including
+   rejection, starts all previously approved work. Public search queries may
+   go to Brave. Do not include confidential information. For calculations
+   using retrieved metrics, verify a number verbatim or decline it.
+4. Inspect Agent activity and Evidence. Only the backend determines eligibility.
+   Open Decision brief to compare reviewer options locally or authorize Gemini
+   synthesis. The latter may transmit planning context, document excerpts,
+   preferences and feedback. Feedback requires separate consent. Select up to
+   three optional specialist interpretations. Each can consume additional quota.
+   Open references in the saved decision to see the cited evidence snapshot.
+5. If a review conflicts or a request is interrupted, reload saved progress.
+   Check the activity log before taking another action. Interrupted operations
+   require human reconciliation. An expired evidence snapshot cannot be reused.
+
+Run `npm run typecheck`, `npm test` and `npm run build` from `frontend/`.
+The Node tests mock fetch. Run `node tests/contract.mjs` from the same folder
+to exercise the TypeScript client against FastAPI TestClient with disposable
+SQLite data, a fake provider and outbound connections blocked. This requires
+the repo's existing Python test environment. After building, run
+`node tests/preview.mjs` for a discovery-only browser fixture with fictional
+data on port 5184. Visit `/sizes` to compare desktop and phone layouts.
+Stop the fixture with Ctrl+C. The fixture has no upstream API connection.
 
 ## Dashboard integration and restart recovery
 
@@ -62,15 +129,15 @@ a crash are flagged as interrupted and blocked from automatic replay. They
 need human reconciliation. This does not guarantee exactly-once execution
 by a remote provider. No automatic recovery worker or retry loop runs.
 
-For React, poll activity while a request is outstanding. Display recorded
+The workspace checks activity on open and after updates. Approved cases
+poll while workflow requests are pending. Activity displays recorded
 agent, task, stage, outcome, elapsed time, token usage, cache and tool data
 where available. The server exposes start events for specialist execution,
 review actions and final outcomes. A pending operation can be interrupted,
 so check its status before displaying an active agent. For a later office
 view, use those same events and task IDs for workstation interactions.
 Physical movement and idle locations would be presentation choices.
-No browser UI, streaming transport or 3D implementation is included.
-Use a same-origin development proxy for React.
+Streaming transport and the interactive 3D office remain future work.
 
 ## Start here — Case Discovery and approval
 
@@ -607,8 +674,9 @@ Results use floating-point arithmetic and consume zero model tokens.
 Run locally with one process and a trusted reviewer. There is no identity or
 multi-user authorization layer. Keep workflow IDs private. Checkpoints retain
 task data across restarts without automatic expiry.
-Tracing is disabled for graph calls. No dashboard or A2A protocol
-is included. Offline tests use fake providers.
+Tracing is disabled for graph calls. The workspace preserves separate
+brief approval, specialist reviews, measurement checks and synthesis consent.
+There is no A2A protocol. Offline tests use fake providers.
 
 ## Milestone 1 — propose a plan
 

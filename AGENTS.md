@@ -14,8 +14,14 @@ not authorize a new request.
   Milestone 4A adds local decision briefs from completed, approved workflow
   evidence. Milestone 4B adds optional model reasoning after investigations.
   Case Discovery, persistent settings and single-option synthesis are now
-  implemented for offline testing. Wait for explicit approval before dashboard
-  work, live checks or further milestones.
+  implemented. Milestone 5B connects the React workspace under `frontend/`
+  through decision review. Keep the office static and request approval for live checks
+  or further milestones. Use the existing FastAPI contracts and keep provider
+  credentials out of the client. Run `npm run typecheck`, `npm test` and
+  `npm run build` in `frontend/`. Use `node tests/contract.mjs` there for
+  offline FastAPI integration. Keep mocked responses in offline tests only.
+  Preserve final-review execution disclosures and separate feedback consent.
+  Navigation must never trigger paid calls or repeat mutations.
   Keep reviewer estimates separate from observations. Never accept client-supplied
   task outputs as evidence or force a shortlist when support is insufficient.
 - Within standing authorization, inspect and edit non-sensitive repository

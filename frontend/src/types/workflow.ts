@@ -1,0 +1,75 @@
+import type {Agent} from './cases'
+
+export const roles:Record<Agent|string,[string,string]>={
+  consultant:['Consultant','Clarifies objectives, proposes investigations and evaluates decisions.'],
+  document:['Documents','Retrieves matching passages from the linked document index.'],
+  customer_insights:['Customer Insights','Groups feedback into themes and identifies conflicting needs.'],
+  data:['Data','Calculates results from reviewer inputs and verified values.'],
+  research:['Research','Searches public sources for relevant evidence.'],
+  review_only:['Unassigned','Assign a specialist before approval.'],
+}
+export const human=(s:string)=>s.replaceAll('_',' ')
+export interface Proposal {
+  plan:{summary:string; objectives:string[]; assumptions:string[]; clarifying_questions:string[]
+    workstreams:{title:string; purpose:string; proposed_steps:string[]; expected_deliverable:string}[]
+    risks:{description:string; mitigation:string}[]
+    evidence_needs:{question:string;suggested_source:string;verification_method:string}[]
+    next_steps:string[]}
+}
+export type RecordInput={record_id:string;kind:'survey'|'ticket'|'interview'|'review';origin:'direct'|'note'|'assumption'|'simulation';text:string}
+export interface Assignments {
+  calculation?:{capability:'data';operation:'sum'|'mean'|'ratio'|'roi_percent';inputs:(number|{task_id:string})[]}
+  research?:{capability:'research';query:string;source_limit:number;metric?:string;document_task?:string}
+  document?:{capability:'document';query:string;limit:number;metric?:string;refresh?:boolean}
+  insights?:{capability:'customer_insights';dataset?:string;records:RecordInput[];document_task?:string;retain_unmatched:boolean}
+}
+export type Review = {action:'revise';expected_output:string} & Assignments |
+  {action:'approve'|'reject'|'decline'} | {action:'verify';number:string;source_index:number}
+export interface Finding {
+  document?:string;page?:number;chunk_id?:string;url?:string;title?:string;retrieved_at?:string;evidence:string
+}
+export interface Task extends Assignments {
+  task_id:string; title:string; expected_output:string; dependencies:string[]
+  status:'proposed'|'approved'|'rejected'|'failed'|'skipped'|'completed'
+  approved:boolean; capability:Agent|'review_only'; duration_ms:number|null; tool_invocations:number
+  cache_hit:boolean|null; model_calls:number;input_tokens:number;output_tokens:number
+  value:number|null; verification:'pending'|'human_verified'|'declined'|null; source_index:number|null;error:string|null
+  result?:{findings?:Finding[];summary?:string;themes?:{topic:string;record_count:number|null;mixed_signals:boolean
+    evidence:{source:string;origin:string;reference:string;excerpt:string}[]}[]}
+}
+export interface Workflow {
+  workflow_id:string;case_id:string;version:number;workspace_id:string|null
+  status:'awaiting_review'|'awaiting_verification'|'finished'|'interrupted';tasks:Task[]
+}
+export interface Catalog {
+  version:number;gaps:string[]
+  evidence:Record<string,{task_id:string;kind:string;detail:string;sources:string[];inputs:string[];qualified:boolean;
+    conflict:boolean;complementary_sources:string[]}>
+}
+export interface Option {
+  option_id:string;title:string;support:string[];counterevidence:string[];trade_off:string
+  impact_estimate:number;feasibility_estimate:number
+}
+interface Assessment {option:Option;reason:string;outcome:string;score:number|null;confidence:string}
+export interface Decision extends Catalog {
+  outcome:string;consultant_summary:string;primary_objective:string;recommendations:Assessment[]
+  alternatives:Assessment[];assumptions:string[];risks:string[];investigations:string[];scoring:string;text:string
+}
+export interface Reasoned {
+  interpretations:Record<string,{
+    assessments?:{source_id:string;relevance:string;credibility:string;rationale:string;implication:string}[]
+    contradictions?:{sources:string[];tension:string}[]
+    themes?:{need:string;opportunity_hypothesis:string;supporting:string[];opposing:string[];complementary:string[]}[]
+  }>
+  feedback_references:Record<string,Record<string,string>>
+  brief:Decision
+  strategy?:{assumption_challenge:string;uncertainty:string;options:(Option & {rationale:string;risk:string})[]
+    deferred:{evidence_id:string;reason:string}[]}
+}
+export interface Saved {
+  decision_id:string;kind:'local'|'reasoning';created_at:string;stale:boolean;result:Decision|Reasoned|null
+}
+export interface Stats {
+  revision:number;indexed:number;duplicates:number;hits:number;misses:number
+  documents:{name:string;digest:string;indexed_at:string}[]
+}

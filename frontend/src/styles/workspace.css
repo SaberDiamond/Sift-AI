@@ -1,0 +1,52 @@
+/* The rail and header live outside the only page scroller. */
+html, body, #root { height:100%; overflow:hidden; overscroll-behavior:none }
+.shell { height:100dvh; min-height:0; grid-template-rows:minmax(0,1fr) }
+.shell aside { position:relative; height:100%; overscroll-behavior:contain }
+.stage { display:grid; grid-template-rows:auto minmax(0,1fr); min-height:0 }
+.stage main { min-height:0; width:100%; margin:0; max-width:none; overflow-y:auto;
+  overscroll-behavior-y:contain; padding-inline:max(clamp(24px,3.5vw,60px),calc((100% - 1160px)/2)); }
+.stage:has(dialog[open]) main { overflow:hidden }
+dialog { overscroll-behavior:contain; overflow:auto; max-height:88dvh }
+main>div[role=status] { padding-block:10px; margin-bottom:14px }
+.stack { display:grid; grid-template-columns:minmax(0,1fr); gap:20px; align-content:start }
+.stack>* { min-width:0 }
+.actions,.metrics,.tabs { display:flex; flex-wrap:wrap; gap:10px; align-items:center; min-width:0 }
+.actions>* { max-width:100%; min-width:0 }
+.actions span { overflow-wrap:anywhere }
+.item { padding:16px 0; border-top:1px solid var(--line); margin-top:14px }
+.item:last-child { padding-bottom:0 }
+.item small,.lines h3,blockquote { margin-block:7px }
+.item strong { font-weight:600 }
+.item p { margin:10px 0 }
+.metrics { gap:7px; margin:10px 0 }
+.metrics span { padding:6px 10px; background:#f3f4fa; color:#525977; font-size:.8rem; border-radius:8px }
+.tabs { gap:4px; padding:5px; background:#ececf7; border-radius:14px; width:fit-content }
+.tabs a { font-size:.87rem; font-weight:550; color:#575576; border-radius:10px; padding:10px 15px }
+.tabs a[aria-current], .tabs a:hover { color:#5644bb; background:white; box-shadow:0 2px 6px #34336d10 }
+.case-title { font-size:clamp(1.35rem,2.3vw,1.85rem); margin-top:10px; overflow-wrap:anywhere }
+.lines { margin:18px 0; font-size:.93rem; line-height:1.6 }
+.lines ul { list-style:disc; padding-left:20px; color:#585e79 }
+.lines li+li { margin-top:5px }
+select,input:not([type]),input[type=number] {
+  display:block; width:100%; min-width:0; border:1px solid #d9daea; border-radius:11px;
+  color:#242339; background:white; font-weight:400; font-size:.94rem; padding:11px; margin-top:7px;
+}
+select { text-overflow:ellipsis; cursor:pointer }
+fieldset { min-width:0 }
+label,legend { min-width:0; overflow-wrap:anywhere }
+.file-picker { cursor:pointer }
+.file-picker:focus-within { outline:3px solid #9983ff }
+.btn.danger { color:#a44151 }
+blockquote { border-left:3px solid #a299eb; background:#f7f6ff; padding:12px; font-size:.94rem; white-space:pre-wrap }
+@media (max-width:800px){
+  .shell aside { position:fixed; height:100dvh }
+  .stage main { padding-inline:16px; -webkit-overflow-scrolling:touch }
+  .shell.toggled main { overflow:hidden }
+  .tabs a { flex:1 0 30%; text-align:center; padding:9px 6px }
+  select,input:not([type]),input[type=number] { font-size:16px }
+}
+@media (max-width:540px){
+  .tabs a { flex-basis:45%; font-size:.82rem }
+  .actions .btn { padding-inline:12px }
+  .stage header { gap:12px }
+}
