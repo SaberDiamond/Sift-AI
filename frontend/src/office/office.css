@@ -1,5 +1,26 @@
 .stage main:has(.office){padding:clamp(16px,2.1vw,36px);max-width:1720px;margin-inline:auto}
 .office{container-type:inline-size;margin-bottom:32px}
+.shell:has(.office[data-showcase=true]) header a.truncate,.office[data-showcase=true]+section{display:none}
+.story-bar{display:flex;align-items:center;gap:10px 15px;flex-wrap:wrap;margin:0 0 14px;font-size:.82rem;color:#474168}
+.story-bar select{width:min(100%,280px);text-overflow:ellipsis;background:white;border-radius:10px;padding:9px;border:1px solid var(--line)}
+.story-bar label{display:flex;align-items:center;gap:6px;font-size:.8rem;margin:0}
+.story-bar input{width:16px;height:16px;accent-color:var(--violet)}
+.story-bar button{font-weight:600;color:#5445ac;background:#edeaff;border-radius:9px;padding:8px 11px}
+.story-bar button:hover{background:#dbd4ff}
+.story-bar [role=status]{margin-left:auto;font-weight:600}
+.story-bar[data-demo=true]{background:#eae6ff;border-radius:14px;padding:10px 14px}
+.story-bar[data-demo=true] button{background:white}
+@container (max-width:540px){
+  .story-bar[data-demo=true] b{flex-basis:100%}
+  .story-bar[data-demo=true] button{padding:8px}
+  .story-bar[data-demo=true] [role=status]{min-height:2.7em}
+}
+.office-detail{font-size:.8rem;overflow-wrap:anywhere}
+.office-detail:not(:empty){margin-bottom:12px}
+.office-team button{text-align:left}
+.office-team button small{font-weight:500}
+@container (min-width:745px){.diorama .agent-inspector{max-height:calc(59.7cqw - 108px);overflow:auto;top:50%;transform:translateY(-55%)}.diorama[data-fallback=true] .agent-inspector{transform:none}}
+@container (max-width:744px){.story-bar [role=status]{width:100%}.story-bar{gap:7px}.story-bar select{flex:1;min-width:144px}}
 .office-heading,.office-tools,.office-team,.office-team button,.meeting-link{display:flex;align-items:center}
 .office-heading{justify-content:space-between;gap:12px;margin-bottom:18px}
 .office-heading h1{font-size:clamp(1.45rem,3cqw,2rem)}
@@ -8,7 +29,9 @@
 .office-world{position:relative;width:100%;aspect-ratio:1.675;min-height:clamp(275px,95cqw,445px);display:grid;place-items:center}
 .office-world>div:first-child:not([role]){position:absolute!important;inset:0}
 .office-world canvas{touch-action:none!important}
-.office-fallback{text-align:center;padding:25px}
+.office-fallback{text-align:center;padding:25px;background:#29264c}
+.office-fallback p{color:#f5f3ff}
+.diorama[data-fallback=true] .office-scroll{padding-top:0}
 .office-fallback img{width:min(100%,540px);margin:auto}
 .office-tools,.office-tip,.meeting-link{position:absolute;z-index:1;top:15px;background:#211d42dc;backdrop-filter:blur(9px);color:white;border:1px solid #ffffff48;border-radius:13px;font-size:.83rem;font-weight:550}
 .office-tools{right:15px}

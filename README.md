@@ -67,7 +67,43 @@ to another company. Previously linked cases keep access. These checks assume
 one trusted local reviewer with access to all workspaces. They provide no
 multi-user authentication or secure erasure.
 
-## Agent Office (Milestone 7A)
+## Living Agent Office (Milestones 7B–7C)
+
+Select a saved case on Home. Only its ID is remembered in session storage.
+The office reads the same cases, activity, workflows and decision history as
+Workspace. It never approves work, starts investigations or requests synthesis.
+Open an agent for saved tasks and findings. Use Workspace for review and actions.
+
+| Recorded condition | Office |
+| --- | --- |
+| Discovery or approved brief only | Consultant attentive |
+| Proposed assignment or approved assignment awaiting execution | Briefing or waiting |
+| Current review with an execution start, or an agent-specific pending reasoning call | Working |
+| Completed, skipped, rejected, failed or interrupted | Corresponding status |
+| Consultant reasoning pending | Synthesis |
+| Current saved decision with a non-stale result | Decision Brief Ready |
+
+While visible, Home polls serially every 4.5 seconds, or 1.2 seconds during
+active specialist work or review. Short operations may finish between reads.
+During review, the office reads SQLite activity events for the current review.
+Waiting tasks stay at the table. Each started specialist works until its own
+terminal event, even if another is still active. Unknown states remain neutral.
+Reopening reconstructs the current pose without replaying earlier work.
+A saved brief can conclude that evidence is insufficient.
+
+Choose **Demo Mode** for a fictional, local ten-scene walkthrough. Pause, play,
+restart or exit at any time. It suspends case polling and never writes results.
+Specialists take assigned seats for the briefing and stand on approval.
+In the demo, Research and Documents start together. Customer Insights waits for
+Documents and Data waits for Research. At most two specialists work at once.
+Each returns independently before the Consultant presents the fictional decision.
+Pausing preserves the time left in the scene. Reduced motion uses static poses.
+The demo never supplies activity for a real case. The local backend may run
+two independent specialists at once. Actual timing depends on the case.
+
+Follow camera is optional. Manual control cancels it. For a fully isolated
+showcase use the offline preview below.
+
 
 Home lazy-loads a procedural Three.js room using React Three Fiber. Idle poses,
 blinks and abstract screens are decorative. Open Agents or Workspace to see
@@ -79,7 +115,7 @@ Drag to orbit, scroll or pinch to zoom and Shift-drag or move two fingers
 to pan. Gestures inside the canvas control the camera. Scroll outside it to
 move the page. The camera menu offers the overview, meeting area, workstations
 and lounge. Select a robot or role to focus it. Escape or Close returns to
-the overview. Reduced motion skips transitions. Pause stops idle motion.
+the overview. Reduced motion skips transitions. Pause stops decorative motion.
 An offscreen office or hidden tab also suspends the animation timer.
 If WebGL 2 fails, the illustration, case link and role buttons remain usable.
 
@@ -652,11 +688,21 @@ available. Use the workflow endpoint instead of calling both for the same case.
    current version. A revision remains pending and requires a separate approval.
    Approval and rejection are final for that task. Stale or conflicting reviews
    return 409, malformed assignments 422 and unknown workflows 404.
-4. Once every task is approved or rejected, the final review automatically
-   triggers Document retrieval followed by the Research node for approved queries. If an approved
-   calculation references a successful search, the workflow pauses to verify
-   the number. Otherwise it proceeds to the Data node. Inspect each task even when the
-   workflow is finished. No review, calculation or status lookup calls an LLM.
+4. After all reviews, a single LangGraph node dispatches up to two approved
+   tasks at a time. Independent work can finish in any order. Each worker owns
+   a private task copy. The coordinator merges by ID in proposal order and
+   checkpoints the batch. Only one search runs at once within the shared budget.
+   Gemini generation is separately serialized across provider instances.
+5. A failed prerequisite skips dependent work. Calculations using a document
+   or search measurement wait for human verification. After verification only
+   outstanding calculations run. Other completed work is never dispatched again.
+   No review, calculation or status lookup calls an LLM.
+
+Run one backend process. The workflow lock serializes reviews and the SQLite
+reservation is committed before dispatch. Task events persist individually,
+but a crash before the batch checkpoint can leave events without usable results.
+An interrupted review remains reserved. Reopening or repeating a request
+does not replay uncertain work. Inspect saved activity before starting anew.
 
 **Assignment boundary.** Consultant workstreams are prose. They begin as
 `review_only` to avoid guessing numerical inputs or treating text as commands.

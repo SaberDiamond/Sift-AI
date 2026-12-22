@@ -2,7 +2,6 @@
 
 import re
 from math import fsum, isfinite
-from time import perf_counter
 from typing import Annotated, Literal, Self
 
 from pydantic import Field, model_validator
@@ -55,7 +54,7 @@ class Task(StrictModel):
     value: float | None = Field(default=None, allow_inf_nan=False)
     error: Literal["dependency_failed", "invalid_denominator", "numeric_overflow",
                    "search_disabled", "search_failed", "search_timeout", "no_evidence",
-                   "budget_exhausted"] | None = None
+                   "budget_exhausted", "execution_failed"] | None = None
 
     @property
     def dependencies(self) -> list[str]:
@@ -196,39 +195,19 @@ def calculate(operation: str, values: list[float]) -> float:
     raise ValueError("Unsupported operation")
 
 
-def execute(tasks: list[Task], *, on_start=None) -> list[Task]:
-    """Run only approved Data tasks after the research and verification stages."""
-    if any(t.status not in ("approved", "rejected") or
-           (t.status == "approved" and not t.calculation)
-           for t in tasks if not (t.research or t.document or t.insights)):
-        raise ReviewConflict("Complete all reviews before execution.")
-    results = {}
-    for original in tasks:
-        task = original.model_copy(deep=True)
-        results[task.task_id] = task
-        if task.status == "rejected" or not task.calculation:
-            continue
-        if any(ref not in results or results[ref].status != "completed"
-               or ((results[ref].research or results[ref].document)
-                   and results[ref].verification != "human_verified")
-               for ref in task.dependencies):
-            task.status, task.error = "skipped", "dependency_failed"
-            continue
-        if on_start:
-            on_start(task.task_id)
-        start = perf_counter()
-        try:
-            spec = task.calculation
-            values = [results[x.task_id].value if isinstance(x, Reference) else x
-                      for x in spec.inputs]
-            value = calculate(spec.operation, values)
-            if not isfinite(value):
-                raise OverflowError
-            task.value, task.status = value, "completed"
-        except ZeroDivisionError:
-            task.status, task.error = "failed", "invalid_denominator"
-        except (OverflowError, ValueError):
-            task.status, task.error = "failed", "numeric_overflow"
-        finally:
-            task.duration_ms = round((perf_counter() - start) * 1000)
-    return list(results.values())
+def run_calculation(task: Task, results: dict[str, Task]) -> None:
+    """The scheduler supplies only reviewed, completed dependencies."""
+    spec = task.calculation
+    if not task.approved or task.status != "approved" or not spec:
+        raise ReviewConflict("Data requires an approved calculation.")
+    try:
+        values = [results[x.task_id].value if isinstance(x, Reference) else x
+                  for x in spec.inputs]
+        value = calculate(spec.operation, values)
+        if not isfinite(value):
+            raise OverflowError
+        task.value, task.status = value, "completed"
+    except ZeroDivisionError:
+        task.status, task.error = "failed", "invalid_denominator"
+    except (OverflowError, ValueError):
+        task.status, task.error = "failed", "numeric_overflow"

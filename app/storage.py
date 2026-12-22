@@ -191,6 +191,12 @@ def finish(key, body):
             SELECT owner FROM results WHERE key=?)""", (now(), key))
 
 
+def interrupt_review(key):
+    # Keep the unique reservation. Readers must not display abandoned workers.
+    with store() as db:
+        db.execute("UPDATE results SET instance='interrupted' WHERE key=? AND body IS NULL", (key,))
+
+
 def failed(key):
     # Only release a known failure. Never clear uncertain operations on startup.
     with store() as db:

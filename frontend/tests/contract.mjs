@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process"
 import { createInterface } from 'node:readline'
 import assert from 'node:assert/strict'
+import { readStory } from '../src/office/poll.ts'
 import { cases, companies } from '../src/api/cases.ts'
 import { backend } from '../src/api/workflow.ts'
 const child=spawn(".venv/bin/python",["-B","-I","-c",`
@@ -58,16 +59,20 @@ try{
   assert.equal((await backend.upload(id,f)).index_hit,true)
   assert.equal((await backend.stats(id)).documents.length,1)
   let w=await backend.start(await cases.open(c.case_id),id)
+  const office=()=>readStory(c.case_id,new AbortController().signal)
+  assert.equal((await office()).cast.consultant,'Briefing')
   const first=w
   assert.equal(w.tasks.length,3)
   assert.equal((await backend.plan(c.case_id)).plan.workstreams.length,3)
   w=await backend.review(w,'t1',{action:'revise',document:{capability:'document',query:'shifts',metric:'Missed starts',limit:2}})
   await assert.rejects(backend.review(first,'t1',{action:'approve'}),e=>e.status===409)
   assert.equal(w.tasks[0].approved,false)
+  assert.equal((await office()).cast.document,'Proposed')
   w=await backend.review(w,'t1',{action:'approve'})
   w=await backend.review(w,'t2',{action:'revise',calculation:{capability:'data',operation:'ratio',inputs:[{task_id:'t1'},2]}})
   w=await backend.review(w,'t2',{action:'approve'})
   assert.equal(w.tasks[0].result,null)
+  assert.equal((await office()).cast.data,'Waiting')
   w=await backend.review(w,'t3',{action:'reject'})
   assert.equal(w.status,'awaiting_verification')
   await assert.rejects(backend.review(w,'t1',{action:'verify',number:'19',source_index:0}),e=>e.status===409)
@@ -75,6 +80,8 @@ try{
   const wid=w.workflow_id
   assert.equal((await backend.workflow(wid)).status,'finished')
   assert.equal(w.tasks[1].value,9)
+  assert.equal((await office()).cast.data,'Completed')
+  assert.equal((await office()).ready,false)
   assert.equal(w.tasks[2].status,'rejected')
   const pool=await backend.evidence(wid)
   assert.equal(pool.evidence['t1.value'].kind,'verified_number')
@@ -88,9 +95,12 @@ try{
   const reasoning=await backend.reason(w,[],false)
   assert.equal(reasoning.brief.recommendations[0].option.support[0],'t1.source0')
   assert.equal((await backend.decisions(wid)).length,3)
+  assert.equal((await office()).ready,true)
+  console.log('Office projections passed against FastAPI approval, completion and decision history.')
   await backend.remove(id,f.name)
   assert.equal((await backend.stats(id)).documents.length,0)
   await assert.rejects(backend.workflow(wid),e=>e.status===409)
+  await assert.rejects(office(),e=>e.status===409)
   console.log('Preferences, index reuse, reviews, verification, evidence, decisions and revision guards passed.')
   const profile=await companies.create({name:'North',industry:'Retail',notes:'Context only'})
   const linked=await cases.create(text,crypto.randomUUID(),profile)

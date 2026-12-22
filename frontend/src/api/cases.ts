@@ -17,10 +17,10 @@ export class RequestError extends Error {
   }
 }
 
-export async function api<T>(path: string, method = 'GET', data?: unknown, key?: string): Promise<T> {
+export async function api<T>(path: string, method = 'GET', data?: unknown, key?: string, signal?:AbortSignal): Promise<T> {
   try {
     const response = await fetch('/api' + path, {
-      method, cache:'no-store', redirect:'error',
+      method, signal, cache:'no-store', redirect:'error',
       headers: { ...(data && !(data instanceof Blob) ? {'Content-Type':'application/json'} : {}), ...(key ? {'Idempotency-Key':key} : {}) },
       body: data instanceof Blob ? data : data ? JSON.stringify(data) : undefined,
     })

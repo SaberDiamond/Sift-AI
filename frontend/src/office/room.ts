@@ -107,8 +107,6 @@ export function makeRoom(s:Studio){
   }
   for(const member of team){
     if(member.id!=='consultant')station(room,member)
-    pool(room,member.x,member.z,2.253,1.365,'#331648bc',.067)
-    pool(room,member.x,member.z,1.322,.683,'#251343cf',.069)
   }
   s.batch(room)
   return room

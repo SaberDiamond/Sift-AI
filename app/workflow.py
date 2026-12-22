@@ -1,5 +1,6 @@
 """Single-process LangGraph checkpoint for a validated Consultant proposal."""
 
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from threading import Lock
 from time import perf_counter
 from typing import TypedDict
@@ -9,7 +10,7 @@ from langgraph.types import Command, interrupt
 from langsmith import tracing_context
 
 from app.schemas import PlanResponse
-from app.tasks import Review, ReviewConflict, Task, Verify, apply_review, execute, proposals, verify_number
+from app.tasks import Review, ReviewConflict, Task, Verify, apply_review, proposals, run_calculation, verify_number
 from app.research import SearchBudget
 from app import companies, documents, insights, preferences, storage
 from app.consultant import ConsultantAgent
@@ -36,71 +37,98 @@ def review_node(state: State) -> dict:
 
 
 def route(state: State) -> str:
-    return "review" if any(t["status"] == "proposed" for t in state["tasks"]) else "documents"
+    return "review" if any(t["status"] == "proposed" for t in state["tasks"]) else "specialists"
 
 
-def document_node(state: State) -> dict:
-    tasks = [Task.model_validate(t) for t in state["tasks"]]
-    needed = {ref for t in tasks if t.status == "approved" and t.calculation for ref in t.dependencies}
-    for task in tasks:
-        if task.status != "approved" or not task.document:
-            continue
-        storage.log(state["workflow_id"], "execution", task_id=task.task_id, agent="document", outcome="started")
-        task.result = documents.retrieve(state["workspace"], task.document)
-        task.duration_ms = round(task.result.duration_ms)
-        if not task.result.findings:
-            task.status, task.error = "failed", "no_evidence"
+def execution_event(state: State, task: Task, outcome: str):
+    storage.log(state["workflow_id"], "execution", task_id=task.task_id,
+                agent=task.public()["capability"], version=state["version"], outcome=outcome)
+
+
+def run_specialist(state: State, task: Task, sources: dict[str, Task],
+                   budget: SearchBudget, needs_number: bool) -> Task:
+    # Each worker owns its task copy. Published dependencies are read-only.
+    execution_event(state, task, "started")
+    start = perf_counter()
+    try:
+        if task.calculation:
+            run_calculation(task, sources)
+        elif task.document:
+            task.result = documents.retrieve(state["workspace"], task.document)
+            task.status = "completed" if task.result.findings else "failed"
         else:
-            task.status = "completed"
-            if task.task_id in needed:
-                task.verification = "pending"
-    return {"tasks": [t.model_dump(mode="json") for t in tasks]}
-
-
-def insights_node(state: State) -> dict:
-    tasks = [Task.model_validate(t) for t in state["tasks"]]
-    by_id = {t.task_id: t for t in tasks}
-    context = []
-    for task in tasks:
-        if task.status != "approved" or not task.insights:
-            continue
-        passages = []
-        if task.insights.document_task:
-            source = by_id[task.insights.document_task]
-            if source.status != "completed" or not source.document:
-                task.status, task.error = "skipped", "dependency_failed"
-                continue
-            passages = source.result.findings
-        start = perf_counter()
-        storage.log(state["workflow_id"], "execution", task_id=task.task_id, agent="customer_insights", outcome="started")
-        task.result = insights.analyze(state["workspace"], task.insights, passages)
+            passages = next(iter(sources.values())).result.findings if sources else []
+            if task.research:
+                task.supporting_chunks = [p.chunk_id for p in passages]
+                budget.run(task)
+            else:
+                spec = task.insights
+                task.result = insights.analyze(state["workspace"], spec, passages)
+                unmatched = spec.retain_unmatched and len(task.result.excluded) < len(spec.records) + len(passages)
+                task.status = "completed" if task.result.themes or unmatched else "failed"
+        if task.status == "failed" and not task.error:
+            task.error = "no_evidence"
+        if needs_number and task.status == "completed":
+            task.verification = "pending"
+    except Exception:
+        # Never leak tool exceptions or retry a possibly completed external call.
+        task.result = task.value = None
+        task.status, task.error = "failed", "execution_failed"
+    if task.duration_ms is None:
         task.duration_ms = round((perf_counter() - start) * 1000)
-        if task.result.themes or (task.insights.retain_unmatched and
-                len(task.result.excluded) < len(task.insights.records) + len(passages)):
-            task.status = "completed"
-            context.extend(ConsultantAgent.feedback_context(task.task_id, task.result))
-        else:
-            task.status, task.error = "failed", "no_evidence"
-    return {"tasks": [t.model_dump(mode="json") for t in tasks], "feedback_context": context}
+    execution_event(state, task, task.status)
+    return task
 
 
-def research_node(state: State) -> dict:
-    tasks = [Task.model_validate(t) for t in state["tasks"]]
-    needed = {ref for t in tasks if t.status == "approved" for ref in t.dependencies}
+def schedule(state: State) -> dict:
+    tasks = {t["task_id"]: Task.model_validate(t) for t in state["tasks"]}
+    pending = [t for t in tasks.values() if t.status == "approved"]
+    if any(t.status == "proposed" for t in tasks.values()) or any(
+            not t.approved or t.public()["capability"] == "review_only" for t in pending):
+        raise ReviewConflict("Complete task review before execution.")
+    needed = {ref for task in pending if task.calculation for ref in task.dependencies}
+    for task in pending:
+        execution_event(state, task, "waiting")
+
+    # The review lock and committed version reservation span dispatch and join.
+    # Never enqueue beyond capacity. One search at a time owns the shared budget.
     budget = SearchBudget()
-    for task in tasks:
-        if task.status == "approved" and task.research:
-            if task.research.document_task:
-                source = next(t for t in tasks if t.task_id == task.research.document_task)
-                if source.status != "completed" or not source.document:
-                    task.status, task.error = "skipped", "dependency_failed"
+    running = {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        while pending or running:
+            for task in pending.copy():
+                if len(running) == 2:
+                    break
+                if task.research and any(t.research for t in running.values()):
                     continue
-                task.supporting_chunks = [p.chunk_id for p in source.result.findings]
-            storage.log(state["workflow_id"], "execution", task_id=task.task_id, agent="research", outcome="started")
-            budget.run(task)
-            if task.status == "completed" and task.task_id in needed:
-                task.verification = "pending"
-    return {"tasks": [t.model_dump(mode="json") for t in tasks]}
+                sources = {ref: tasks[ref] for ref in task.dependencies}
+                if any(s.status == "approved" or (task.calculation and s.verification == "pending")
+                       for s in sources.values()):
+                    continue
+                pending.remove(task)
+                if any(not s.approved or s.status != "completed" or
+                       (task.calculation and not s.calculation and s.verification != "human_verified") or
+                       (not task.calculation and not s.document) for s in sources.values()):
+                    task.status, task.error = "skipped", "dependency_failed"
+                    execution_event(state, task, "skipped")
+                    continue
+                verify = task.task_id in needed and not task.calculation
+                job = pool.submit(run_specialist, state, task.model_copy(deep=True), sources, budget, verify)
+                running[job] = task
+            if not running:
+                if pending and not any(t.verification == "pending" for t in tasks.values()):
+                    raise ReviewConflict("Unresolved task dependencies.")
+                break
+            for job in wait(running, return_when=FIRST_COMPLETED).done:
+                original = running.pop(job)
+                tasks[original.task_id] = job.result()
+
+    # Single checkpoint writer, original plan order regardless of completion order.
+    context = []
+    for task in tasks.values():
+        if task.insights and task.status == "completed":
+            context.extend(ConsultantAgent.feedback_context(task.task_id, task.result))
+    return {"tasks": [t.model_dump(mode="json") for t in tasks.values()], "feedback_context": context}
 
 
 def after_search(state: State) -> str:
@@ -108,25 +136,19 @@ def after_search(state: State) -> str:
 
 
 def data_node(state: State) -> dict:
-    def started(tid):
-        storage.log(state["workflow_id"], "execution", task_id=tid, agent="data", outcome="started")
-
-    tasks = execute([Task.model_validate(t) for t in state["tasks"]], on_start=started)
-    return {"tasks": [t.model_dump(mode="json") for t in tasks], "finished": True}
+    # Only calculations deferred for human verification can remain.
+    updates = schedule(state) if any(t["status"] == "approved" for t in state["tasks"]) else {}
+    return updates | {"finished": True}
 
 
 builder = StateGraph(State)
 builder.add_node("review", review_node)
-builder.add_node("documents", document_node)
-builder.add_node("customer_insights", insights_node)
-builder.add_node("research", research_node)
+builder.add_node("specialists", schedule)
 builder.add_node("verify", review_node)
 builder.add_node("data", data_node)
 builder.add_edge(START, "review")
-builder.add_conditional_edges("review", route, {"review": "review", "documents": "documents"})
-builder.add_edge("documents", "customer_insights")
-builder.add_edge("customer_insights", "research")
-for node in ("research", "verify"):
+builder.add_conditional_edges("review", route, {"review": "review", "specialists": "specialists"})
+for node in ("specialists", "verify"):
     builder.add_conditional_edges(node, after_search, {"verify": "verify", "data": "data"})
 builder.add_edge("data", END)
 graph = builder.compile(checkpointer=storage.SQLiteSaver("workflow"))
@@ -214,9 +236,13 @@ def inspect_or_review(workflow_id: str, review: Review | Verify | None = None) -
             key = f"review:{workflow_id}:{review.version}"
             storage.reserve(key, workflow_id, "review")
             prior = {t["task_id"]: t["status"] for t in state["tasks"]}
-            state = graph.invoke(Command(resume=[t.model_dump(mode="json") for t in tasks]), cfg,
-                                 durability="sync")
-            storage.finish(key, {"version": state["version"]})
+            try:
+                state = graph.invoke(Command(resume=[t.model_dump(mode="json") for t in tasks]), cfg,
+                                     durability="sync")
+                storage.finish(key, {"version": state["version"]})
+            except Exception:
+                storage.interrupt_review(key)
+                raise
             for item in state["tasks"]:
                 if item["status"] != prior[item["task_id"]] or item["task_id"] == review.task_id:
                     task = Task.model_validate(item).public()

@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import dataclass
+from threading import Lock
 from typing import Protocol
 
 from google import genai
@@ -11,6 +12,9 @@ from pydantic import BaseModel
 from app.config import Settings
 from app.reasoning_contracts import CustomerReview
 from app.schemas import ExecutionPlan, TokenUsage
+
+
+_generation_lock = Lock()
 
 
 class ProviderError(Exception):
@@ -103,7 +107,7 @@ class GeminiProvider:
     def generate_structured(self, *, instruction: str, context_json: str,
                             schema: type[BaseModel]) -> ProviderResult:
         try:
-            with genai.Client(
+            with _generation_lock, genai.Client(
                 api_key=self.settings.api_key,
                 http_options=types.HttpOptions(
                     timeout=30000,

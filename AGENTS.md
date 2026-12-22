@@ -26,9 +26,9 @@ not authorize a new request.
   evidence. Milestone 4B adds optional model reasoning after investigations.
   Case Discovery, persistent settings and single-option synthesis are now
   implemented. Milestone 5B connects the React workspace under `frontend/`
-  through decision review. Milestone 7A adds a procedural 3D Home office with decorative
-  idle motion only. Keep role controls usable without WebGL. Never simulate
-  task execution. Request approval for live checks
+  through decision review. Milestone 7B projects saved activity into the 3D office.
+  Use GET requests only. Never infer execution from approval. Keep fictional
+  events isolated in labeled Demo Mode and preserve the WebGL fallback. Request approval for live checks
   or further milestones. Use the existing FastAPI contracts and keep provider
   credentials out of the client. Run `npm run typecheck`, `npm test` and
   `npm run build` in `frontend/`. Use `node tests/contract.mjs` there for
@@ -86,6 +86,9 @@ not authorize a new request.
   clear a reservation with an uncertain outcome. Check current workspace
   revision and evidence freshness before serving saved decisions.
   Keep agent event metadata free of source content and instructions.
+  Run at most two approved specialist tasks within the reserved review.
+  Serialize searches and Gemini generation. Merge task copies by ID only in
+  the coordinator. Test overlapping tasks, interruptions and duplicate requests.
   Test reopening in a new process and recovery without double execution.
 - Apply case overrides before saved preferences and defaults. Keep all of
   them subordinate to core safeguards. Separate evidence from instructions.

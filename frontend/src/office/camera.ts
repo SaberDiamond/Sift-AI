@@ -14,7 +14,7 @@ export function shot(name:Shot,width:number):Pose{
   switch(name){
     case 'overview':return {...overview}
     case 'meeting':return {...overview,z:1.14,y:1.41,zoom:1.34,yaw:-.065,pitch:.68}
-    case 'stations':return {...overview,y:1.53,z:.42,yaw:.18,pitch:.76,zoom:1.035}
+    case 'stations':return {...overview,y:1.53,z:.42,yaw:width<540?.025:.18,pitch:.76,zoom:width<540?1:1.035}
     case 'lounge':return {...overview,y:1.54,z:-4.24,yaw:-.075,pitch:.69,zoom:1.58}
   }
   const member=team.find(m=>m.id===name)!

@@ -1,4 +1,5 @@
 import {useLayoutEffect,useRef} from 'react'
+import {team} from './team'
 import {useFrame,useThree} from '@react-three/fiber'
 import {approach,framing,clamp,dragged,height,pan,views,rotate,shot,zoom,type Shot} from './camera'
 
@@ -7,7 +8,7 @@ export interface Navigation {
   manual:()=>void
   reduced:boolean
 }
-export function CameraRig({request,manual,reduced}:Navigation){
+export function CameraRig({request,manual,reduced,positions}:Navigation & {positions:{x:number;z:number}[]}){
   const {gl,camera,size,invalidate}=useThree()
   const current=useRef(shot('overview',size.width))
   const goal=useRef({...current.current})
@@ -17,6 +18,11 @@ export function CameraRig({request,manual,reduced}:Navigation){
   },[request,size.width,invalidate])
 
   useFrame((_,delta)=>{
+    const follow=positions[team.findIndex(m=>m.id===request.name)]
+    if(follow){
+      goal.current.x=follow.x
+      goal.current.z=follow.z
+    }
     const p=current.current
     if(approach(p,goal.current,delta,reduced))invalidate()
     // Always orbit outside the room. Offset in screen space to clear the inspector.

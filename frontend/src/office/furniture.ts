@@ -1,7 +1,8 @@
 import {AdditiveBlending,Group} from 'three'
 import {group,cream,ink,mint,oak,Studio,violet} from './studio.ts'
 import {symbol} from './robots.ts'
-import type {Member} from './team.ts'
+import {seat,tableZ} from './movement.ts'
+import {team,type Member} from './team.ts'
 
 export function furnishings(s:Studio){
   const {box,ball,drum,glow,pool,panel,ring}=s
@@ -31,7 +32,7 @@ export function furnishings(s:Studio){
       box(b,cream,0,.055,.012,.537,.073,.41)
     }
   }
-  function chair(p:Group,x:number,z:number,yaw:number,c=violet){
+  function chair(p:Group,x:number,z:number,yaw:number,c=violet,meetingSeat=false){
     const a=group(p,x,0,z,yaw)
     pool(a,0,0,1.54,1.45,'#231829a6',.053)
     for(let i=0;i<5;i++){
@@ -41,7 +42,8 @@ export function furnishings(s:Studio){
     }
     drum(a,ink,0,.36,0,.069,.47)
     box(a,c,0,.615,0,.92,.22,.893,.184)
-    box(a,c,0,1.001,-.396,.944,.966,.225,.189).rotation.x=-.157
+    box(a,c,0,1.001,meetingSeat?-.47:-.396,.944,meetingSeat?.71:.966,.225,.189).rotation.x=-.157
+    if(meetingSeat)return
     for(const i of [-1,1]){
       box(a,ink,i*.463,.762,0,.049,.357,.067)
       box(a,c,i*.463,.935,0,.111,.092,.45,.21)
@@ -112,7 +114,7 @@ export function furnishings(s:Studio){
   }
   function meeting(){
     const a=new Group()
-    a.position.z=1.13
+    a.position.z=tableZ
     drum(a,'#877da6',0,.019,0,3.388,.036)
     drum(a,'#9587ac',0,.042,0,3.308,.012)
     const weave=s.art('weave',512,512,t=>{
@@ -130,8 +132,10 @@ export function furnishings(s:Studio){
     drum(a,glow('#ffe5ae'),0,.941,0,2.092,.095)
     drum(a,oak,0,1.033,0,2.105,.125)
     drum(a,'#f0dcca',0,1.104,0,2.075,.033)
-    for(const angle of [0,1.23,-1.23,2.26,-2.26]){
-      chair(a,Math.sin(angle)*2.552,Math.cos(angle)*2.552,angle+Math.PI,'#605781')
+    chair(a,0,2.552,Math.PI,'#605781')
+    for(const member of team.slice(1)){
+      const place=seat(member)
+      chair(a,place.x,place.z-tableZ,place.yaw,'#605781',true)
     }
     s.halo(a,0,.944,2.086,3.3,.218,'#ffa250cc')
     books(a,.75,1.128,.975,violet)
