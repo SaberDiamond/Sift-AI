@@ -251,3 +251,9 @@ __marimo__/
 /frontend/.vite/
 /frontend/*.tsbuildinfo
 /frontend/node-compile-cache/
+
+/node-compile-cache/
+
+# Local validation captures and case reports
+/docs/screenshots/posthog-v1/
+/docs/screenshots/consultant-phase-2/

@@ -12,7 +12,7 @@ export function Assignment({task:t,w,close,submit}:{task:Task;w:Workflow;close:(
   const [count,setCount]=useState(t.document?.limit??t.research?.source_limit??2)
   const [output,setOutput]=useState(t.expected_output)
   const [operation,op]=useState(t.calculation?.operation??'sum')
-  const [inputs,setInputs]=useState(t.calculation?.inputs.map(v=>typeof v==='number'?v:v.task_id).join(', ')??'')
+  const [inputs,setInputs]=useState(t.calculation?.inputs.map(v=>typeof v==='number'?v:v.task_id+(v.component==='build'?'.build':'')).join(', ')??'')
   const [doc,setDoc]=useState(f?.document_task??t.research?.document_task??'')
   const [dataset,name]=useState(f?.dataset??'')
   const [records,setRecords]=useState<RecordInput[]>(f?.records??[])
@@ -20,14 +20,17 @@ export function Assignment({task:t,w,close,submit}:{task:Task;w:Workflow;close:(
   const [error,warn]=useState('')
   const earlier=w.tasks.filter(x=>x.task_id<t.task_id && x.status!=='rejected')
   const docs=earlier.filter(x=>x.document)
-  const numbers=earlier.filter(x=>x.calculation||x.research?.metric||x.document?.metric)
+  const numbers=earlier.filter(x=>operation==='expected_net_arr' ? x.document?.arr_alternatives?.length :
+    (x.calculation && x.calculation.operation!=='expected_net_arr')||x.research?.metric||x.document?.metric)
   function save(){
     const base={action:'revise' as const,expected_output:output.trim()}
     if(!base.expected_output)return warn('Enter an expected output.')
     if(kind==='data'){
       const parts=inputs.split(',').map(s=>s.trim())
-      if(parts.length>100 || (['ratio','roi_percent'].includes(operation)&&parts.length!==2))return warn('Use two inputs for ratio or ROI, and at most 100 otherwise.')
-      const values=parts.map(s=>numbers.some(x=>x.task_id===s)?{task_id:s}:Number(s))
+      if(parts.length>100 || (['multiply','subtract','ratio','roi_percent'].includes(operation)&&parts.length!==2))return warn('Use two inputs for multiplication, subtraction, ratio or ROI, and at most 100 otherwise.')
+      const values=parts.map(s=>numbers.some(x=>x.task_id===s)?{task_id:s}:
+        numbers.some(x=>x.document?.cost_feature && x.task_id+'.build'===s)?
+          {task_id:s.split('.')[0],component:'build' as const}:Number(s))
       if(parts.includes('') || values.some(n=>typeof n==='number' && (!Number.isFinite(n)||Math.abs(n)>1e15)))
         return warn('Enter numbers or eligible earlier task IDs separated by commas.')
       submit({...base,calculation:{capability:'data',operation,inputs:values}})
@@ -38,7 +41,7 @@ export function Assignment({task:t,w,close,submit}:{task:Task;w:Workflow;close:(
     }else{
       if(!query.trim())return warn('Enter a query.')
       const common={query:query.trim(),metric:metric.trim()||undefined}
-      if(kind==='document')submit({...base,document:{capability:kind,...common,limit:count,hybrid}})
+      if(kind==='document')submit({...base,document:{capability:kind,...common,arr_alternatives:t.document?.arr_alternatives,customer_evidence:t.document?.customer_evidence,cost_feature:t.document?.cost_feature,limit:count,hybrid}})
       else submit({...base,research:{capability:'research',...common,source_limit:count,document_task:doc||undefined}})
     }
   }
@@ -50,7 +53,9 @@ export function Assignment({task:t,w,close,submit}:{task:Task;w:Workflow;close:(
       <small>{roles[kind][1]} {!w.workspace_id && 'Document and feedback tasks require a linked workspace.'}</small>
       {kind==='data' && <>
         <label>Calculation<select value={operation} onChange={e=>op(e.target.value as typeof operation)}>
+          {t.calculation?.operation==='expected_net_arr' && <option value="expected_net_arr">Modeled net-ARR comparison</option>}
           <option value="sum">Sum</option><option value="mean">Mean</option><option value="ratio">Ratio (numerator, denominator)</option>
+          <option value="multiply">Multiply</option><option value="subtract">Subtract (first minus second)</option>
           <option value="roi_percent">ROI % (benefit, cost)</option></select></label>
         <label>Inputs<input required value={inputs} placeholder="Example: t1, 120" onChange={e=>setInputs(e.target.value)}/></label>
         <small>Comma-separated numbers are assumptions. Eligible task IDs: {numbers.map(t=>t.task_id).join(', ')||'none'}.</small></>}

@@ -176,7 +176,18 @@ class MilestoneTests(unittest.TestCase):
         config = json.loads(send.call_args.args[0].content)["generationConfig"]
         self.assertEqual(config["responseMimeType"], "application/json")
         self.assertNotIn("responseSchema", config)
-        self.assertEqual(config["responseJsonSchema"], ExecutionPlan.model_json_schema())
+        wire = config["responseJsonSchema"]
+        original = ExecutionPlan.model_json_schema()
+        self.assertEqual(wire["required"], original["required"])
+        self.assertEqual(wire["$defs"]["Workstream"]["properties"].keys(),
+                         original["$defs"]["Workstream"]["properties"].keys())
+        self.assertFalse(wire["$defs"]["Workstream"]["additionalProperties"])
+        self.assertIn("roi_percent", wire["$defs"]["Assignment"]["properties"]["operation"]["enum"])
+        for bound in ("minItems", "maxItems", "minLength", "maxLength"):
+            self.assertNotIn(bound, json.dumps(wire))
+        self.assertEqual(original["properties"]["workstreams"]["maxItems"], 8)
+        with self.assertRaises(ValidationError):
+            ExecutionPlan.model_validate(PLAN | {"workstreams": PLAN["workstreams"] * 9})
         self.assertEqual(response.status_code, 502)
         for record in (response.json(), self.read_log()):
             self.assertEqual(record["provider_http_status"], 400)

@@ -47,6 +47,14 @@ export interface Summary extends Identity {
   decision_id: string|null
 }
 export interface CaseView extends Identity {
+  attachment_workspace?:string
+  conversation?: {
+    sources?:{document:string;page?:number;chunk_id:string;sha256:string;simulated:boolean}[]
+    version:number
+    kind:'description'|'answer'|'correction'|'approval'
+    text?:string
+    questions:{question:string;fallback:string}[]
+  }[]
   company?:Company
   brief: Brief
   questions: {question: string; fallback: string}[]
@@ -59,7 +67,7 @@ export interface Activity {
   case_id: string
   workflow_id: string|null
   events: {
-    id:number; stage:string; created_at:string; agent?:Agent|'review_only'; outcome?:string
+    id:number; version?:number; stage:string; created_at:string; agent?:Agent|'review_only'; outcome?:string
     duration_ms?:number; task_id?:string; action?:string; model_calls?:number; tool_invocations?:number
     cache_hit?:boolean; error?:string; usage?:CaseView['usage']; estimated_cost_usd?:number
     validation_reason?:string; validation_path?:string; provider_category?:string; provider_http_status?:number

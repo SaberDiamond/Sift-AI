@@ -24,6 +24,7 @@ from app.usage import estimate
 
 
 class Approval(StrictModel):
+    case_simulation: StrictBool = False
     version: int = Field(strict=True, ge=1)
     approve_evidence_synthesis: StrictBool
     specialist_tasks: list[TaskId] = Field(max_length=3)
@@ -189,6 +190,8 @@ def run(wid, approval, runtime):
 def execute(wid, approval, runtime, plan, pool, tasks, batches, settings):
     events = []
     original = pool.model_dump()
+    if approval.case_simulation:
+        pool = pool.for_simulation()
     request_id = str(uuid4())
 
     def fresh():

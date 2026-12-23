@@ -29,6 +29,51 @@ class CaseRecovery(unittest.TestCase):
     approve = test_discovery.DiscoveryTests.approve
     key = test_discovery.DiscoveryTests.key
 
+    def test_conversation_survives_restarts_and_stays_out_of_planning(self):
+        first = self.start([test_discovery.QUESTION])
+        self.assertEqual(first["conversation"], [dict(version=1, kind="description",
+            text=test_discovery.CASE["case"], questions=[test_discovery.QUESTION])])
+        restart(self)
+        self.assertEqual(self.client.get(self.url).json(), first)
+        self.reply.return_value = test_discovery.discovery_reply()
+        answer = dict(version=1, answer="Night shifts only.")
+        second = self.client.post(self.url + "/answers", json=answer).json()
+        self.assertEqual(self.client.post(self.url + "/answers", json=answer).status_code, 409)
+        brief = second["brief"] | {"problem": "Missed night shifts"}
+        self.assertEqual(self.client.put(self.url + "/brief", json=dict(version=2, brief=brief)).status_code, 200)
+        restart(self)
+        approved = self.approve(3).json()
+        restart(self)
+        self.assertEqual(self.client.get(self.url).json(), approved)
+        self.assertEqual(approved["brief"], brief)
+        turns = approved["conversation"]
+        self.assertEqual([t["kind"] for t in turns], ["description", "answer", "correction", "approval"])
+        self.assertEqual([t["version"] for t in turns], [1, 2, 3, 4])
+        self.assertEqual(turns[1]["text"], answer["answer"])
+        self.assertEqual(self.reply.call_count, 2)
+        self.assertNotIn("conversation", discovery.approved(discovery.PlanInput(**self.key(4)), "test"))
+        self.assertNotIn(answer["answer"], self.client.get(self.url + "/activity").text)
+        self.assertNotIn(answer["answer"], self.client.get("/api/cases").text)
+        self.assertNotIn(answer["answer"], str(self.start()["conversation"]))
+
+    def test_legacy_checkpoint_without_conversation(self):
+        self.start([test_discovery.QUESTION])
+        state = discovery.current(self.cid)
+        del state["conversation"]
+        legacy_id = str(uuid4())
+        state["case_id"] = legacy_id
+        discovery.graph.invoke(state, discovery.config(legacy_id), durability="sync")
+        restart(self)
+        url = "/api/cases/" + legacy_id
+        previous = self.client.get(url).json()
+        self.assertEqual(previous["conversation"], [])
+        self.assertEqual(previous["questions"], [test_discovery.QUESTION])
+        self.assertEqual(self.client.post(url + "/approve", json=dict(version=1, approve=True)).status_code, 409)
+        self.assertEqual(self.client.get(url).json(), previous)
+        self.reply.return_value = test_discovery.discovery_reply()
+        updated = self.client.post(url + "/answers", json=dict(version=1, answer="Evening staff")).json()
+        self.assertEqual(updated["conversation"], [dict(version=2, kind="answer", text="Evening staff", questions=[])])
+
     def test_creation_idempotency_clarification_and_plan(self):
         headers = {"Idempotency-Key": str(uuid4())}
         self.reply.return_value = test_discovery.discovery_reply([test_discovery.QUESTION])

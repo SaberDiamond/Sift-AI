@@ -57,6 +57,8 @@ def save(request: Create | Update, company_id=None):
         if company_id:
             check_version(db, cid, request.version)
         workspace = str(request.workspace_id or documents.create_workspace())
+        if db.execute("SELECT 1 FROM case_indexes WHERE workspace=?", (workspace,)).fetchone():
+            raise ReviewConflict("Case attachments cannot become a company workspace.")
         documents.stats(workspace)
         # Retain ownership of previous indexes for cases bound to an older profile.
         owner = db.execute("SELECT company_id FROM company_spaces WHERE workspace_id=?", (workspace,)).fetchone()
@@ -103,6 +105,13 @@ def context(company):
 
 
 def validate_workspace(case, workspace):
+    if workspace:
+        with storage.store() as db:
+            row = db.execute("SELECT owner FROM case_indexes WHERE workspace=?", (workspace,)).fetchone()
+            if row:
+                if row[0] != case["case_id"]:
+                    raise ReviewConflict("Attachments belong to another case.")
+                return
     company = case.get("company")
     if company and workspace and company["workspace_id"] != workspace:
         raise ReviewConflict("Select the workspace from the company snapshot.")

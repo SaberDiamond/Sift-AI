@@ -1,6 +1,8 @@
 # Sift-AI
-A local decision-support backend for comparing business options against source-linked
-evidence. The human approves tasks and makes the final decision.
+Sift AI is a local React and FastAPI decision workspace. In a persistent Consultant
+conversation, a reviewer can attach documents, clarify a decision, approve a brief
+and investigation, check cited figures and review a saved decision. The reviewer
+makes the final choice.
 
 ## Current scope and verification
 
@@ -16,12 +18,13 @@ recovery and workspace-scoped document indexes, and Gemini for reasoning.
 - **Offline tests passed** for workflow recovery, saved preferences, approval
   gates, document indexing, mocked search, feedback analysis, calculations,
   numerical review, evidence checks and the latest decision synthesis refinements.
-- **Pending live verification** includes the revised synthesis validator,
-  Brave Search and the full end-to-end workflow. The last synthesis response
-  failed local validation at `options[0].risk` before the validator was refined.
-- **Milestones 6A and 6B** add optional hybrid document retrieval and reusable
-  company profiles. Tests use mocked Gemini responses and local SQLite.
-  Live embeddings and company-aware reasoning still need verification.
+- **Consultant-first validation is incomplete.** Live Discovery and clarification
+  succeeded and the approved brief survived a refresh. Gemini returned HTTP 503
+  during planning. Automatic selection of the probability-weighted comparison
+  and delivery of the resulting brief in this flow remain unverified live.
+  Live Brave Search also remains unverified.
+- Optional hybrid retrieval and company profiles have offline regression coverage.
+  A separate live check indexed documents with Gemini embeddings.
 - **Milestone 5B** extends React discovery and approval through task review,
   agent activity, source-linked evidence and saved decisions. The browser
   workflow was tested with mocked provider responses.
@@ -145,37 +148,71 @@ Production hosting would require a same-origin API proxy and SPA route fallback.
   and reopening. Workspace creates a case or resumes `/workspace/:id`.
   Agents links to case activity. Settings saves per-agent preferences for
   future cases. Resetting a preference leaves existing snapshots intact.
-- **Start discovery** and **Send reply** send input to Gemini through FastAPI
-  and can consume quota. Opening a case, editing and approving do not.
-  The tab retains a description digest and UUID for unresolved creation attempts.
-  Check the case library first if a response is lost. No automatic paid retries.
-- The current conversation is transient. Reopening restores the saved brief,
-  outstanding questions, activity and review flags. A full correction clears
-  questions. Resolve conflicts by reloading the saved version. Approval locks
-  the brief without starting planning or executing tasks.
+- Cases open in the Consultant conversation. The local Discovery checkpoint
+  saves successful messages, questions, correction events and approvals.
+  Older cases show only available history. The transcript stays out of
+  activity logs and planning input. Protect the SQLite directory as case data.
+- The composer keeps unsent text, a draft ID and failed filenames in this
+  tab's session storage. Closing the tab can lose the draft. Retry a failed
+  attachment in place or reselect it after refreshing. Identical files reuse
+  the index. Rename a changed file to avoid overwriting a source.
+- **Start discovery** and **Send reply** require external authorization.
+  Gemini may receive up to three local excerpts with source metadata when
+  attachments are present. A short document can fit in full. Uploading
+  alone does not call Gemini or generate embeddings.
+
+### Customer evidence and case simulations
+
+Customer retrieval ranks interview sections, continued appendix pages, survey
+responses and dedicated feedback files before theme extraction. It skips
+competition rules, financial instructions and engineering statistics. The
+original document, page and chunk stay linked. Extraction is heuristic and the
+five-passage limit can omit relevant context. Check the cited excerpts.
+
+For an older completed case, open **Evidence → Refresh customer evidence locally**
+and confirm. This applies only to a dedicated, approved local retrieval and its
+Customer Insights task on the same index revision. The server appends a workflow
+checkpoint and marks earlier decisions stale. It retains the original checkpoint,
+confirmed numbers and calculations. Opening a case never refreshes it.
+
+**Decision brief → Case simulation** is optional for simulated build and launch
+cases. Confirm that the reviewed costs come from the supplied packet. The choice
+applies to one comparison or synthesis request. Only confirmed, source-linked
+paired costs, their checked sums and recomputed launch scenarios can support
+a conditional scenario ranking.
+A sum assumes the pilot passes. It does not predict returns. Simulated testimony
+can inform qualitative trade-offs only. No simulation is upgraded to verified
+evidence. Ordinary mode retains strict scoring. Gemini synthesis and feedback
+transfer always need separate authorization.
 
 ### From case approval to a decision
 
-1. In Knowledge Base, create a workspace and index PDF, TXT or Markdown
-   files locally. Pick the workspace before requesting a plan if you need
-   documents or customer feedback. The selector combines saved case links
-   and IDs remembered in this browser. Keep the URL or UUID for unlinked
-   indexes. Changing indexed content blocks previously linked workflows.
-   Use a separate workspace for a new document revision if you need both.
-2. Approve the case brief, then open Investigation plan. Confirm planning
-   to send the brief and preferences to Gemini. This binds the plan to the
-   chosen workspace. Navigation and reopening use read-only requests.
-3. Assign specialists to unassigned workstreams. Revise the output and task
-   inputs, save, then approve dependencies first. The last review, including
-   rejection, starts all previously approved work. Public search queries may
-   go to Brave. Do not include confidential information. For calculations
-   using retrieved metrics, verify a number verbatim or decline it.
-4. Inspect Agent activity and Evidence. Only the backend determines eligibility.
-   Open Decision brief to compare reviewer options locally or authorize Gemini
-   synthesis. The latter may transmit planning context, document excerpts,
-   preferences and feedback. Feedback requires separate consent. Select up to
-   three optional specialist interpretations. Each can consume additional quota.
-   Open references in the saved decision to see the cited evidence snapshot.
+1. Attach PDF, TXT or Markdown files in the conversation before brief approval.
+   The private case index takes priority over a selected company's workspace.
+   Without attachments, a linked case uses the company snapshot's workspace.
+   The Knowledge Base remains available for inspection. Changing indexed
+   content can invalidate linked workflows.
+2. Review or edit the brief inline. **Approve and authorize planning** locks
+   the brief and requests a plan with the saved preferences and any company
+   background. **Approve brief only** saves locally and defers planning.
+   No specialist executes at this stage. Reopening never triggers paid work.
+3. Review the proposed investigation in the conversation. The approval card
+   discloses external queries and lists unsupported branches. Approving a reduced
+   plan explicitly rejects the listed exclusions in the same versioned review.
+   If nothing is executable, review the missing inputs before proceeding.
+   Investigation plan retains advanced revision and local rebuild controls.
+   Confirm cited figures against the excerpt and units or decline them.
+   For build and launch comparisons, one retrieval per feature supplies both
+   costs. Check the feature, column and dollars for each separately. For
+   example, $2.4M expands to $2,400,000. Decline if either is unclear.
+   Data sums the two cited amounts. Projections remain scenario inputs.
+   A shared customer retrieval supplies interviews and demand signals to
+   Customer Insights. Final synthesis stays separate from the eight tasks.
+4. Inspect progress, gaps and evidence inline. Authorize Consultant synthesis
+   separately. Feedback transfer and scenario comparisons require their own
+   acknowledgments when applicable. The conversation shows the current saved
+   Consultant decision with expandable references. The Decision brief view
+   also offers local comparisons, history and optional specialist interpretation.
 5. If a review conflicts or a request is interrupted, reload saved progress.
    Check the activity log before taking another action. Interrupted operations
    require human reconciliation. An expired evidence snapshot cannot be reused.
@@ -188,6 +225,14 @@ the repo's existing Python test environment. After building, run
 `node tests/preview.mjs` for a discovery-only browser fixture with fictional
 data on port 5184. Visit `/sizes` to compare desktop and phone layouts.
 Stop the fixture with Ctrl+C. The fixture has no upstream API connection.
+
+For a full offline walkthrough after building, run
+`.venv/bin/python -B -m tests.preview_discovery` in the repository root.
+Open http://127.0.0.1:5199/workspace and attach Handover.pdf from the
+temporary fixture directory printed by the command. The provider is mocked.
+Document extraction, local retrieval, source review, calculations and storage
+use the application code. The fixture delays retrieval for progress inspection
+and fails the first Notes.txt upload to exercise retry. Stop with Ctrl+C.
 
 ## Dashboard integration and restart recovery
 
@@ -529,8 +574,12 @@ tasks do not run. Missing document evidence skips the dependent analysis.
   indexing. Overlapping passages cannot establish record counts. Document-only
   themes report null counts. Mixed inputs count only identified dataset records.
 - Label records as direct feedback, notes, assumptions or simulations using
-  `direct`, `note`, `assumption` or `simulation`. The last two are excluded from
-  evidence. Explicit hypothetical cues are also filtered conservatively. Input
+  `direct`, `note`, `assumption` or `simulation`. Assumptions and simulated
+  records remain excluded from observed counts and scoring. New analyses
+  group simulation excerpts in `simulated_themes`. A simulation label in a
+  filename or chunk can flag the whole source, including derived calculations.
+  Separate simulated interviews from factual financial files when possible.
+  Existing completed tasks are never automatically reprocessed. Input
   labels must be accurate. Notes and document excerpts are not verbatim customer
   quotes. Do not mix unlabeled hypothetical reactions into real feedback.
 - `ConsultantAgent.feedback_context` projects results into shared
@@ -704,8 +753,12 @@ but a crash before the batch checkpoint can leave events without usable results.
 An interrupted review remains reserved. Reopening or repeating a request
 does not replay uncertain work. Inspect saved activity before starting anew.
 
-**Assignment boundary.** Consultant workstreams are prose. They begin as
-`review_only` to avoid guessing numerical inputs or treating text as commands.
+**Assignment boundary.** The Consultant proposes structured operations.
+Python maps those operations to constrained assignments using earlier task IDs.
+Legacy plans and unsupported assignments remain `review_only`. The review
+endpoint accepts `approve_plan` with the exact version, ordered `task_ids`
+of all proposed and approved tasks, and explicit `search_ids` and
+`embedding_ids` lists. The server validates the entire batch before execution.
 Reject unsupported work, or revise a proposal into a `research` query or a
 `data` calculation. Each revision replaces the previous assignment. Check the
 exact query before approval. Never put secrets or private documents in a query.
@@ -807,7 +860,37 @@ ROI uses `(benefit - cost) / cost * 100` with a positive cost. Supply consistent
 units. Inputs are finite numbers of magnitude at most 10¹⁵ or references to
 earlier tasks in this workflow. Dependencies must be approved first. A failed
 calculation skips dependents and leaves unrelated approved work runnable.
-Results use floating-point arithmetic and consume zero model tokens.
+Multiply and subtract take two inputs in order. Scalar results are stored as
+floating-point values. Calculations consume zero model tokens.
+
+#### Probability-weighted launch comparison
+
+For two to six alternatives, the Consultant can propose one assignment such as
+`{"operation":"expected_net_arr","alternatives":["Option A","Option B"]}`.
+This compiles to one local document retrieval and one Data task. The source
+must contain a complete Table C1-style USD matrix in one passage, with matching
+names, build and launch costs, pilot and conditional target probabilities,
+hit and miss ARR, and the two-year horizon. Missing or ambiguous figures block
+the result. A reviewer checks the table, units and assumptions in the conversation.
+The versioned `confirm_scenario` action binds approval to the displayed evidence
+fingerprint. Declining skips the comparison. Each result links to the original
+column and passage, plus matching payoff terms when retrieved from the same file.
+
+For build B, conditional launch cost L, pilot pass probability p, target hit
+probability q given launch, and hit and miss added ARR H and M, the model uses
+decimal arithmetic. A failed pilot incurs B alone and earns zero. After a pass,
+launch occurs once and the hit and miss outcomes are exhaustive.
+
+- Expected added ARR two years after launch is `p × (q × H + (1 − q) × M)`.
+- Expected cost is `B + p × L`. Spend on the success branch is `B + L`.
+- Modeled net-ARR proxy is expected added ARR less expected cost.
+
+The proxy compares an annual revenue level with one-time spending. It cannot
+establish profit, cumulative cash flow, ROI or NPV. Thresholds vary one probability
+at a time against the highest other proxy, holding other inputs fixed. Strategic
+priorities, timing and downside risk require separate judgment. Scenario evidence
+stays unverified in ordinary mode. Other table layouts and payoff conventions need
+independent review.
 
 Run locally with one process and a trusted reviewer. There is no identity or
 multi-user authorization layer. Keep workflow IDs private. Checkpoints retain

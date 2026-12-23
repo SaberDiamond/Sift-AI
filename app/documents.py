@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 
 from pydantic import Field, field_validator
 
-from app import embeddings
+from app import customer_sources, embeddings
 from app.config import REPOSITORY_ROOT
 from app.schemas import ShortText, StrictModel
 
@@ -35,6 +35,9 @@ class IndexApproval(StrictModel):
 
 
 class Retrieval(StrictModel):
+    arr_alternatives: list[ShortText] = Field(default_factory=list, max_length=6, exclude_if=lambda v: not v)
+    customer_evidence: bool = Field(default=False, strict=True)
+    cost_feature: ShortText | None = Field(default=None, max_length=80)
     capability: Literal["document"]
     query: ShortText = Field(max_length=300)
     limit: int = Field(default=3, strict=True, ge=1, le=5)
@@ -51,6 +54,7 @@ class Retrieval(StrictModel):
 
 
 class Passage(StrictModel):
+    simulated: bool = False
     document: str
     sha256: str
     page: int | None
@@ -191,11 +195,16 @@ def remove(workspace, name):
         invalidate(db)
 
 
-def retrieve(workspace, spec: Retrieval):
+def retrieve(workspace, spec: Retrieval, *, overview_if_empty=False):
     start = perf_counter()
     tokens = terms(spec.query)
     profile = embeddings.profile() if spec.hybrid else None
     key = json.dumps([INDEX, "rrf-v1", profile, embeddings.digest(spec.query) if spec.hybrid else tokens, spec.limit])
+    if overview_if_empty:
+        key = "discovery-v1:" + key
+    feedback = spec.customer_evidence
+    if spec.cost_feature or feedback:
+        key = json.dumps(["customer-v2" if feedback else "focused-v1", spec.cost_feature, feedback, key])
     reason, calls = None, 0
     with database(workspace) as db:
         cached = None if spec.refresh else db.execute(
@@ -204,20 +213,56 @@ def retrieve(workspace, spec: Retrieval):
             findings = json.loads(cached[0])
         else:
             expression = " OR ".join(f'"{word}"' for word in tokens)
+            if feedback:
+                expression += ' OR "customer research" OR "customer feedback" OR "interview" OR "survey"'
             rows = list(db.execute("""
                 SELECT (SELECT min(name) FROM files WHERE files.digest=chunks.digest) AS document,
                        digest, page, offset, body FROM chunks WHERE chunks MATCH ?
                 ORDER BY rank, digest, page, offset LIMIT ?
             """, (expression, 50)))
+            if not rows and overview_if_empty:
+                # Short prompts can have no lexical overlap. Include opening excerpts only.
+                rows = list(db.execute("""
+                    SELECT (SELECT min(name) FROM files WHERE files.digest=chunks.digest) AS document,
+                           digest, page, offset, body FROM chunks ORDER BY offset,page,digest LIMIT ?
+                """, (spec.limit,)))
             semantic = []
             if spec.hybrid:
                 semantic, reason, calls = embeddings.semantic(db, spec.query)
+            if feedback:
+                rows = customer_sources.select(db, rows + list(semantic), tokens)
+                # Do not reintroduce unrelated semantic hits after filtering.
+                semantic = []
+            elif spec.cost_feature:
+                def relevant(row):
+                    text = row["document"] + " " + row["body"]
+                    return (set(terms(spec.cost_feature)) <= set(terms(text))
+                            and re.search(r"\$|\bUSD\b", text, re.I))
+                rows = list(filter(relevant, rows))
+                semantic = list(filter(relevant, semantic))
             rows = embeddings.fuse(rows, semantic, spec.query if spec.hybrid else "", spec.limit)
             findings = [dict(document=r["document"], sha256=r["digest"], page=r["page"],
                              chunk_id=f'{r["digest"]}:{r["page"] or 0}:{r["offset"]}',
                              evidence=r["body"]) for r in rows]
             if not reason:
                 db.execute("INSERT OR REPLACE INTO cache VALUES(?,?)", (key, json.dumps(findings)))
+        # Headers can be outside the retrieved chunk. Conservatively flag the
+        # entire source when it identifies a simulated interview packet.
+        marker = re.compile(r"(?<![a-z])(?:simulat(?:ed|ion|ions)|hypothetical|fictional|synthetic|mock)(?![a-z])", re.I)
+        for digest in {f["sha256"] for f in findings}:
+            label_key = "simulated-v1:" + digest
+            label = db.execute("SELECT findings FROM cache WHERE key=?", (label_key,)).fetchone()
+            if label is None:
+                flagged = any(marker.search(row[0]) for row in db.execute(
+                    "SELECT name FROM files WHERE digest=? UNION ALL SELECT body FROM chunks WHERE digest=?",
+                    (digest, digest)))
+                db.execute("INSERT OR REPLACE INTO cache VALUES (?,?)", (label_key, json.dumps(flagged)))
+            else:
+                flagged = json.loads(label[0])
+            if flagged:
+                for item in findings:
+                    if item["sha256"] == digest:
+                        item["simulated"] = True
         mode = "hybrid" if spec.hybrid and not reason else "keyword"
         db.execute("DELETE FROM last_search")
         db.execute("INSERT INTO last_search VALUES(?,?)", (mode, reason))

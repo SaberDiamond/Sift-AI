@@ -39,6 +39,7 @@ def store():
             workflow_status TEXT, created_at TEXT, updated_at TEXT);
         CREATE TABLE IF NOT EXISTS companies(id TEXT PRIMARY KEY, version INTEGER, body TEXT);
         CREATE TABLE IF NOT EXISTS company_spaces(workspace_id TEXT PRIMARY KEY, company_id TEXT);
+        CREATE TABLE IF NOT EXISTS case_indexes(owner TEXT PRIMARY KEY, workspace TEXT UNIQUE);
         CREATE TABLE IF NOT EXISTS case_companies(
             case_id TEXT PRIMARY KEY, company_id TEXT, company_name TEXT, company_version INTEGER);
         CREATE TABLE IF NOT EXISTS results(

@@ -50,3 +50,34 @@ blockquote { border-left:3px solid #a299eb; background:#f7f6ff; padding:12px; fo
   .actions .btn { padding-inline:12px }
   .stage header { gap:12px }
 }
+
+.conversation { width:100%; max-width:800px; margin-inline:auto; overflow-wrap:anywhere }
+.conversation .user-message { justify-self:end; max-width:90%; padding:16px 20px; background:#efecff;
+  color:#37315b; border-radius:18px 18px 4px 18px; white-space:pre-wrap; line-height:1.55 }
+.user-message strong,.consultant-message h3 { display:flex; font-size:.9rem; margin-bottom:6px; color:#5644bb }
+.consultant-message { background:white; padding:20px; border:1px solid var(--line); border-radius:18px 18px 18px 4px }
+.consultant-message .question { margin-top:14px }
+.consultant-message .question p { margin-bottom:0 }
+.turn-event { text-align:center; color:#525977 }
+.current-turn { scroll-margin-top:20px }
+.conversation textarea { width:100%; min-width:0 }
+.conversation form label { min-width:0 }
+.attachments { margin-block:14px; padding-block:12px; border-block:1px solid var(--line);
+  color:#454568; font-size:.9rem; overflow-wrap:anywhere }
+.attachments small { margin-block:4px }
+.attachments input[hidden] { display:none }
+
+.conversation { gap:14px }
+.conversation .current-turn { gap:16px }
+.conversation .panel { padding:clamp(16px,2vw,24px) }
+.conversation .composer { padding:14px 16px }
+.composer textarea { min-height:64px; padding:10px; resize:vertical }
+.composer .attachments { border-top:none; padding:6px 0 10px; margin:5px 0 }
+.composer .btn { padding:9px 13px }
+.composer p { margin-top:0 }
+.thread-history { padding:10px 14px; background:#f0eff9; border-radius:12px }
+.thread-history>summary { font-size:.9rem; line-height:1.5 }
+.turn-sources { justify-self:end; text-align:right; margin-top:-9px }
+.task-line { display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between; align-items:center;
+  padding:10px 0; border-bottom:1px solid var(--line); font-size:.91rem }
+.task-line>span:first-child { flex:1 1 200px; min-width:0 }

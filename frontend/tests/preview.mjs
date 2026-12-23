@@ -7,7 +7,7 @@ const brief = {
   assumptions:['Schedules are up to date.'], available_evidence:[],missing_evidence:['Baseline'],
   strategy:{general:{},consultant:{},research:{},document:{},data:{},customer_insights:{}},
 }
-const c={case_id:'example',status:'clarifying',version:1,brief,
+const c={conversation:[],case_id:'example',status:'clarifying',version:1,brief,
   questions:[{question:'Which shift should we focus on?',fallback:'Include all shifts.'}],
   review_flags:[{field:'assumptions[0]',reason:'percentage',action:'removed'}],requires_numerical_review:true}
 let created=false
@@ -35,6 +35,7 @@ const server=createServer(async(req,res)=>{
   if(url.startsWith('/api/')){
     if(req.method==='GET'){
       if(url==='/api/companies')return json([])
+      if(url.startsWith("/api/intake/"))return json(null)
       if(url==='/api/cases')return json(created?[{...c,title:c.brief.problem,updated_at:new Date()}]:[])
       if(url==='/api/cases/example/activity')return json({events:[],pending:[]})
       return url==='/api/cases/example'?json(c):json({},404)
@@ -42,7 +43,11 @@ const server=createServer(async(req,res)=>{
     let text=''
     for await(const chunk of req)text+=chunk
     const data=JSON.parse(text)
-    if(url==='/api/cases' && req.headers['idempotency-key']){created=true;return json(c)}
+    if(url==='/api/cases' && req.headers['idempotency-key']){
+      created=true
+      c.conversation=[{version:1,kind:'description',text:data.case,questions:c.questions}]
+      return json(c)
+    }
     if(data.version!==c.version||c.status==='approved')return json({},409)
     if(url.endsWith('/approve') && data.approve && data.confirm_numerical_review && data.accept_assumptions)c.status='approved'
     else if(url.endsWith('/brief')||url.endsWith('/answers')){
@@ -51,6 +56,8 @@ const server=createServer(async(req,res)=>{
     }else return json({},422)
     c.questions=[]
     c.version++
+    c.conversation.push({kind:data.approve?'approval':data.brief?'correction':'answer',
+      text:data.answer,version:c.version,questions:[]})
     return json(c)
   }
   const file=/^\/(assets\/[\w-]+\.(js|css)|office\.svg|sift\.svg)$/.test(url)?url:'/index.html'

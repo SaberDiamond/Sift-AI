@@ -55,6 +55,25 @@ def _token_count(metadata: object, name: str) -> int | None:
 def _response_schema(schema: type[BaseModel], context_json: str) -> dict:
     """Project only the Gemini request. The workflow validates the original model."""
     contract = schema.model_json_schema()
+    if schema is ExecutionPlan:
+        # Repeated nested bounds can exhaust Gemini's structured decoder.
+        # Keep object shapes, operation enums and required fields on the wire.
+        # ConsultantAgent validates every bound against the original contract.
+        def simplify(node):
+            if not isinstance(node, dict):
+                return
+            for key in ("minItems", "maxItems", "minLength", "maxLength", "title", "default"):
+                node.pop(key, None)
+            for child in node.get("properties", {}).values():
+                simplify(child)
+            for child in node.get("anyOf", []):
+                simplify(child)
+            simplify(node.get("items"))
+
+        simplify(contract)
+        for definition in contract["$defs"].values():
+            simplify(definition)
+        return contract
     if schema is not CustomerReview:
         return contract
 

@@ -1,5 +1,6 @@
 """Single-process LangGraph checkpoint for a validated Consultant proposal."""
 
+import re
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from threading import Lock
 from time import perf_counter
@@ -10,9 +11,9 @@ from langgraph.types import Command, interrupt
 from langsmith import tracing_context
 
 from app.schemas import PlanResponse
-from app.tasks import Review, ReviewConflict, Task, Verify, apply_review, proposals, run_calculation, verify_number
+from app.tasks import RefreshInsights, Rebuild, PlanApproval, approve_plan, Review, ReviewConflict, Task, Verify, apply_review, proposals, run_calculation, verify_number
 from app.research import SearchBudget
-from app import companies, documents, insights, preferences, storage
+from app import companies, documents, insights, planning, preferences, storage
 from app.consultant import ConsultantAgent
 
 
@@ -22,6 +23,7 @@ class State(TypedDict):
     settings: dict
     case_id: str
     brief: dict
+    revised_workstreams: list[dict]
     feedback_context: list[dict]
     workspace: str | None
     revision: int | None
@@ -33,6 +35,9 @@ class State(TypedDict):
 def review_node(state: State) -> dict:
     # No side effects before interrupt: LangGraph restarts this node on resume.
     reviewed = interrupt({"version": state["version"]})
+    if isinstance(reviewed, dict):
+        return {"tasks": reviewed["tasks"], "revised_workstreams": reviewed["workstreams"],
+                "version": state["version"] + 1}
     return {"tasks": reviewed, "version": state["version"] + 1}
 
 
@@ -55,6 +60,21 @@ def run_specialist(state: State, task: Task, sources: dict[str, Task],
             run_calculation(task, sources)
         elif task.document:
             task.result = documents.retrieve(state["workspace"], task.document)
+            # Annotate this workflow only. Cached passages may be reused by other cases.
+            brief = state.get("brief", {})
+            context = [brief.get("problem", ""), *brief.get("constraints", []),
+                       *brief.get("available_evidence", []), *brief.get("assumptions", [])]
+            scope = (r"(?:costs?|financials?|projections?|forecasts?)" if task.document.cost_feature
+                     else r"(?:interviews?|surveys?|feedback|customer evidence)")
+            simulated = any(re.search(
+                rf"\b(?:simulated|synthetic|fictional)\s+(?:customer )?{scope}\b|"
+                rf"\b{scope}\s+(?:is|are)\s+(?:simulated|synthetic|fictional)\b", s, re.I)
+                for s in context)
+            for passage in task.result.findings:
+                if ((simulated and (task.document.cost_feature or task.document.customer_evidence))
+                        or task.document.cost_feature and re.search(
+                        r"\b(projected|estimates?|estimated|projections?|forecasts?)\b", passage.evidence, re.I)):
+                    passage.simulated = True
             task.status = "completed" if task.result.findings else "failed"
         else:
             passages = next(iter(sources.values())).result.findings if sources else []
@@ -65,9 +85,17 @@ def run_specialist(state: State, task: Task, sources: dict[str, Task],
                 spec = task.insights
                 task.result = insights.analyze(state["workspace"], spec, passages)
                 unmatched = spec.retain_unmatched and len(task.result.excluded) < len(spec.records) + len(passages)
-                task.status = "completed" if task.result.themes or unmatched else "failed"
+                task.status = "completed" if task.result.themes or task.result.simulated_themes or unmatched else "failed"
         if task.status == "failed" and not task.error:
             task.error = "no_evidence"
+        if task.document and task.document.arr_alternatives and task.status == "completed":
+            from app import scenario
+            task.simulated = True
+            try:
+                task.source_index, task.scenario_table = scenario.extract(
+                    task.result.findings, task.document.arr_alternatives)
+            except ValueError:
+                task.status, task.error = "failed", "invalid_scenario"
         if needs_number and task.status == "completed":
             task.verification = "pending"
     except Exception:
@@ -166,6 +194,7 @@ def snapshot(workflow_id: str, state: dict) -> dict:
         "brief": state["brief"],
         "configuration_hash": state["settings"]["configuration_hash"],
         "feedback_context": state["feedback_context"],
+        "revised_workstreams": state.get("revised_workstreams"),
         "workspace_id": state["workspace"],
         "version": state["version"],
         "status": ("finished" if state["finished"] else
@@ -177,7 +206,7 @@ def snapshot(workflow_id: str, state: dict) -> dict:
 
 def start(proposal: PlanResponse, workspace: str | None, case: dict) -> dict:
     # Checkpoint the reviewed brief and configuration, never credentials or the raw chat.
-    tasks = proposals(proposal.plan.workstreams)
+    tasks = proposals(proposal.plan.workstreams, workspace)
     with workflow_lock, tracing_context(enabled=False):
         existing = graph.get_state(config(proposal.request_id)).values
         if existing:
@@ -191,7 +220,7 @@ def start(proposal: PlanResponse, workspace: str | None, case: dict) -> dict:
             "summary", "risks", "evidence_needs", "clarifying_questions"})
         if case.get("company"):
             planning.update(companies.context(case["company"]))
-            if workspace:
+            if workspace and workspace == case["company"]["workspace_id"]:
                 planning["company_document_version"] = case["company"]["version"]
         planning.update(objectives=[brief["primary_objective"], *brief["secondary_objectives"]],
                         constraints=brief["constraints"], success_criteria=brief["success_criteria"],
@@ -216,7 +245,55 @@ def current_state(cfg):
     return checkpoint
 
 
-def inspect_or_review(workflow_id: str, review: Review | Verify | None = None) -> dict:
+def refresh_insights(workflow_id: str, request: RefreshInsights) -> dict:
+    """Append one checkpoint for a dedicated, previously approved local feedback pair."""
+    with workflow_lock, tracing_context(enabled=False):
+        cfg = config(workflow_id)
+        state = current_state(cfg).values
+        if not state["finished"] or state["version"] != request.version or not state["workspace"]:
+            raise ReviewConflict("Refresh the completed workflow before updating insights.")
+        tasks = {t.task_id: t for t in map(Task.model_validate, state["tasks"])}
+        target = tasks.get(request.task_id)
+        source = tasks.get(target.insights.document_task) if target and target.insights else None
+        if (not source or not source.document or not source.document.customer_evidence
+                or source.document.hybrid or source.document.metric or source.document.cost_feature
+                or any(not t.approved or t.status != "completed" or t.error for t in (source, target))
+                or target.result.source_filter is not None
+                or any(t is not target and set(t.dependencies) & {source.task_id, target.task_id}
+                       for t in tasks.values())):
+            raise ReviewConflict("Only an older dedicated local customer retrieval can be refreshed.")
+        key = f"refresh:{workflow_id}:{request.version}"
+        storage.reserve(key, workflow_id, "review")
+        try:
+            updated = dict(state, version=request.version + 1)
+            for task in (source, target):
+                task.result = task.duration_ms = None
+                task.status = "approved"
+                run_specialist(updated, task, {ref: tasks[ref] for ref in task.dependencies},
+                               SearchBudget(), False)
+                if task.status != "completed":
+                    raise ReviewConflict("No usable refreshed feedback. Original results retained.")
+            context = [item for t in tasks.values() if t.insights and t.status == "completed"
+                       for item in ConsultantAgent.feedback_context(t.task_id, t.result)]
+            # Preserve every other saved row verbatim, including historical task metadata.
+            replacements = {t.task_id: t.model_dump(mode="json") for t in (source, target)}
+            rows = [replacements.get(row["task_id"], row) for row in state["tasks"]]
+            graph.update_state(cfg, dict(tasks=rows, feedback_context=context,
+                                         version=updated["version"]), as_node="data")
+            storage.finish(key, {"version": updated["version"]})
+        except ReviewConflict:
+            # A known local failure before a checkpoint does not lock the saved case.
+            storage.failed(key)
+            raise
+        except Exception:
+            storage.interrupt_review(key)
+            raise
+        storage.log(workflow_id, "review", action="refresh_insights", outcome="completed",
+                    task_id=target.task_id, version=updated["version"], model_calls=0, tool_invocations=2)
+        return snapshot(workflow_id, current_state(cfg).values)
+
+
+def inspect_or_review(workflow_id: str, review: Review | Verify | PlanApproval | Rebuild | None = None) -> dict:
     # Serialize version checks and resume so duplicate submissions cannot run twice.
     with workflow_lock, tracing_context(enabled=False):
         cfg = config(workflow_id)
@@ -227,7 +304,21 @@ def inspect_or_review(workflow_id: str, review: Review | Verify | None = None) -
                 raise ReviewConflict("This review is stale or closed. Refresh the workflow.")
             # Validate before consuming the interrupt. Never accept task state from HTTP.
             tasks = [Task.model_validate(t) for t in state["tasks"]]
-            if isinstance(review, Verify):
+            batch = isinstance(review, PlanApproval)
+            rebuild = isinstance(review, Rebuild)
+            if rebuild:
+                if state["version"] != 1 or any(t.approved or t.status != "proposed" for t in tasks):
+                    raise ReviewConflict("Only an untouched proposal can be rebuilt.")
+                saved = storage.read("plan:" + state["case_id"])
+                if not saved or saved["request_id"] != workflow_id:
+                    raise ReviewConflict("The original proposal is unavailable.")
+                revised = planning.normalize(PlanResponse.model_validate(saved).plan, state["brief"])
+                tasks = proposals(revised.workstreams, state["workspace"])
+                if not tasks or any(t.limitation for t in tasks):
+                    raise ReviewConflict("The proposal still needs manual review.")
+            elif batch:
+                tasks = approve_plan(tasks, review)
+            elif isinstance(review, Verify):
                 tasks = verify_number(tasks, review)
             else:
                 if (review.document or review.insights) and not state["workspace"]:
@@ -237,18 +328,24 @@ def inspect_or_review(workflow_id: str, review: Review | Verify | None = None) -
             storage.reserve(key, workflow_id, "review")
             prior = {t["task_id"]: t["status"] for t in state["tasks"]}
             try:
-                state = graph.invoke(Command(resume=[t.model_dump(mode="json") for t in tasks]), cfg,
-                                     durability="sync")
+                resume = [t.model_dump(mode="json") for t in tasks]
+                if rebuild:
+                    resume = {"tasks": resume, "workstreams": revised.model_dump()["workstreams"]}
+                state = graph.invoke(Command(resume=resume), cfg, durability="sync")
                 storage.finish(key, {"version": state["version"]})
             except Exception:
                 storage.interrupt_review(key)
                 raise
+            if rebuild:
+                storage.log(workflow_id, "review", action="rebuild", outcome="awaiting_review",
+                            version=state["version"], model_calls=0, tool_invocations=0)
+                return snapshot(workflow_id, state)
             for item in state["tasks"]:
-                if item["status"] != prior[item["task_id"]] or item["task_id"] == review.task_id:
+                if item["status"] != prior[item["task_id"]] or (not batch and item["task_id"] == review.task_id):
                     task = Task.model_validate(item).public()
                     ran = prior[task["task_id"]] != task["status"] and task["status"] in ("completed", "failed")
                     storage.log(workflow_id, "task", task_id=task["task_id"], agent=task["capability"],
-                                outcome=task["status"], action=review.action if task["task_id"] == review.task_id else None,
+                                outcome=task["status"], action=review.action if batch or task["task_id"] == review.task_id else None,
                                 version=state["version"], duration_ms=task["duration_ms"] if ran else None,
                                 embedding_requests=(task["result"] or {}).get("embedding_requests") if ran else None,
                                 error=task["error"], model_calls=0, tool_invocations=task["tool_invocations"] if ran else 0,

@@ -7,6 +7,9 @@ import {useResource} from '../hooks/useResource'
 import {Badge,Button,Card,Loading,Problem} from '../components/ui'
 import {useCommand} from '../components/ui/Actions'
 import {Snapshot} from '../components/cases/Company'
+import {Investigation} from '../components/consultant/Investigation'
+import {caseSpace} from '../components/consultant/progress'
+import {Conversation} from '../components/consultant/Conversation'
 import {BriefPanel} from '../components/cases/Brief'
 import {ActivityView} from '../components/workflow/Findings'
 import {RequestPlan,Plan} from '../components/workflow/Plan'
@@ -14,7 +17,7 @@ import {Evidence,Decisions} from '../components/workflow/Decisions'
 import {human} from '../types/workflow'
 import type {CaseView,Activity} from '../types/cases'
 
-const tabs={overview:'Overview',consultant:'Consultant',plan:'Investigation plan',activity:'Agent activity',evidence:'Evidence',decisions:'Decision brief'}
+const tabs={consultant:'Consultant',overview:'Overview',plan:'Investigation plan',activity:'Agent activity',evidence:'Evidence',decisions:'Decision brief'}
 
 async function loadFlow(key:string){
   const [caseId,id]=key.split('/')
@@ -26,10 +29,11 @@ async function loadFlow(key:string){
   return {w,proposal,pool,history}
 }
 interface Events {data?:Activity;error?:Error;reload:()=>void}
-export function CaseDesk({c,events}:{c:CaseView;events:Events}){
+export function CaseDesk({c,events,initialError}:{c:CaseView;events:Events;initialError?:Error}){
+  const [planningError,clearPlanningError]=useState(initialError)
   const [params]=useSearchParams()
   const view=params.get('view')??''
-  const tab=Object.hasOwn(tabs,view)?view:'overview'
+  const tab=Object.hasOwn(tabs,view)?view:'consultant'
   const {reload,active}=useCases()
   const cmd=useCommand()
   const [live,set]=useState<Activity>()
@@ -39,9 +43,9 @@ export function CaseDesk({c,events}:{c:CaseView;events:Events}){
   const w=flow.data?.w
   const pending=activity?.pending??[]
   const polling=cmd.busy||pending.some(p=>p.status==='pending')
-  const locked=cmd.busy||!!cmd.error||!activity||!!pending.length||w?.status==='interrupted'
+  const locked=!!planningError||cmd.busy||!!cmd.error||!activity||!!pending.length||w?.status==='interrupted'
   function refresh(){
-    cmd.clear();set(undefined);reload();events.reload();flow.reload()
+    clearPlanningError(undefined);cmd.clear();set(undefined);reload();events.reload();flow.reload()
   }
   useEffect(()=>{
     if(!polling)return
@@ -53,10 +57,10 @@ export function CaseDesk({c,events}:{c:CaseView;events:Events}){
         if(disposed)return
         if(!cmd.busy && !next.pending.length){refresh();return}
         set(next)
-        timer=window.setTimeout(poll,2500)
-      }catch{if(!disposed)set(undefined)}
+        timer=window.setTimeout(poll,1300)
+      }catch{if(!disposed)timer=window.setTimeout(poll,3500)}
     }
-    timer=window.setTimeout(poll,1800)
+    timer=window.setTimeout(poll,750)
     return ()=>{disposed=true;clearTimeout(timer)}
   },[polling,c.case_id,cmd.busy])
   function change(label:string,action:()=>Promise<unknown>){
@@ -75,6 +79,7 @@ export function CaseDesk({c,events}:{c:CaseView;events:Events}){
     <div className="tabs" aria-label="Case views">
       {Object.entries(tabs).map(([key,title])=><Link key={key} aria-current={tab===key?'page':undefined} to={'?view='+key}>{title}</Link>)}
     </div>
+    {planningError && <><small>Your brief was approved. Check saved progress before requesting another plan.</small><Problem error={planningError} retry={refresh}/></>}
     {cmd.error && <Problem error={cmd.error} retry={refresh}/>}
     {events.error && <Problem error={events.error} retry={refresh}/>}
     {flow.error && <Problem error={flow.error} retry={refresh}/>}
@@ -89,23 +94,37 @@ export function CaseDesk({c,events}:{c:CaseView;events:Events}){
       {c.company && <Snapshot company={c.company}/>}
       <BriefPanel c={c} locked save={()=>{}} approve={()=>{}}/>
     </>}
-    {tab==='consultant' && <Card className="panel"><h2>Consultant</h2>
-      <p>{flow.data?.proposal.plan.summary??c.brief.primary_objective}</p>
-      <p>The approved brief is locked. To change the objective, start a new case. Planning and evidence synthesis each require separate authorization.</p>
-      <div className="actions"><Link className="link" to="?view=plan">Investigation plan →</Link>
-        {w?.status==='finished' && <Link className="link" to="?view=decisions">Decision brief →</Link>}</div></Card>}
+    {tab==='consultant' && <Conversation c={c}>
+      <details className="thread-history"><summary>Approved brief · {c.brief.primary_objective}</summary>
+        <BriefPanel c={c} locked save={()=>{}} approve={()=>{}}/>
+        {c.company && <Snapshot company={c.company}/>}
+      </details>
+      {activity && !flow.error && flow.data===null && !polling && <Card className="panel stack">
+        <h2>Prepare the investigation</h2>
+        <small>The approved brief, preferences and any company background may be sent to Gemini for one planning generation. Saved proposals are reused. No specialist executes yet.</small>
+        <Button disabled={locked} onClick={()=>change('Preparing your plan…',()=>backend.start(c,caseSpace(c)))}>
+          {active?.has_plan?'Connect saved plan':'Authorize planning'}</Button>
+      </Card>}
+      {w && flow.data && activity && <Investigation key={w.workflow_id+w.version} w={w} activity={activity}
+        proposal={flow.data.proposal} pool={flow.data.pool} history={flow.data.history} locked={locked}
+        approve={ids=>change('Running approved investigations…',()=>backend.approvePlan(w,ids))}
+        submit={(task,r)=>change('Checking your source and resuming approved work…',()=>backend.review(w,task,r))}
+        synthesize={(feedback,scenario)=>change('Preparing your decision brief…',()=>backend.reason(w,[],feedback,scenario))}/>}
+    </Conversation>}
     {tab==='activity' && activity && <ActivityView activity={activity} tasks={w?.tasks??[]}/>}
     {!events.error && !flow.error && (!activity || flow.data===undefined) && <Loading>Checking saved progress…</Loading>}
     {tab==='plan' && activity && !flow.error && (flow.data===null?
-      <RequestPlan company={c.company} saved={!!active?.has_plan} locked={locked} start={workspace=>change('Preparing the investigation…',()=>backend.start(c,workspace))}/>:
-      w && flow.data && <Plan key={w.version} w={w} proposal={flow.data.proposal} locked={locked}
+      <RequestPlan attached={c.attachment_workspace} company={c.company} saved={!!active?.has_plan} locked={locked} start={workspace=>change('Preparing the investigation…',()=>backend.start(c,workspace))}/>:
+      w && flow.data && <Plan rebuild={()=>change('Rebuilding local assignments…',()=>backend.rebuild(w))} key={w.version} w={w} proposal={flow.data.proposal} locked={locked}
+        approve={()=>change('Running approved investigations…',()=>backend.approvePlan(w))}
         submit={(task,r)=>change('Recording review and checking approved work…',()=>backend.review(w,task,r))}/>)}
     {(tab==='evidence'||tab==='decisions') && !flow.error && activity && flow.data!==undefined &&
-      (flow.data?.pool && w?tab==='evidence'?<><small>{w.workspace_id?(c.company?'Company workspace · '+c.company.name+' · profile v'+c.company.version:'Case workspace')+' · '+w.workspace_id:'No document workspace'}</small>
-          <Evidence pool={flow.data.pool}/></>:
-        <Decisions w={w} history={flow.data.history} pool={flow.data.pool} locked={locked}
-          compare={options=>change('Comparing options locally…',()=>backend.compare(w,options))}
-          reason={(tasks,allow)=>change('Preparing the decision brief…',()=>backend.reason(w,tasks,allow))}/>:
+      (flow.data?.pool && w?tab==='evidence'?<><small>{w.workspace_id?(c.company&&w.workspace_id===c.company.workspace_id?'Company workspace · '+c.company.name+' · profile v'+c.company.version:'Case workspace')+' · '+w.workspace_id:'No document workspace'}</small>
+          <Evidence pool={flow.data.pool} w={w} locked={locked}
+            refresh={id=>change('Refreshing local feedback…',()=>backend.refreshInsights(w,id))}/></>:
+        <Decisions key={w.workflow_id+w.version} w={w} history={flow.data.history} pool={flow.data.pool} locked={locked}
+          compare={(options,simulation)=>change('Comparing options locally…',()=>backend.compare(w,options,simulation))}
+          reason={(tasks,allow,simulation)=>change('Preparing the decision brief…',()=>backend.reason(w,tasks,allow,simulation))}/>:
         <Card className="panel"><h2>{tab==='evidence'?'Evidence':'Decision brief'}</h2>
           <p>Complete task reviews and any measurement checks first. Available findings appear in agent activity.</p>
           <Link className="link" to="?view=plan">Go to investigation plan →</Link></Card>)}

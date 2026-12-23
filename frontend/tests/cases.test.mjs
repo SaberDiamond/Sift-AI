@@ -71,7 +71,50 @@ for(const [status,code,match] of [[409,'conflict',/Reload/],[409,'numerical_revi
     assert.equal(calls.length,1)
   })
 }
+test('discovery distinguishes upstream unavailability from invalid output without replay',async t=>{
+  const calls=network(t,{error:'provider_error',provider_category:'provider_unavailable',
+    provider_http_status:503,detail:'sensitive marker'},502)
+  await assert.rejects(cases.create('A fictional case description','key'),
+    e=>e.status===502 && /Gemini was unavailable.*No case was created/.test(e.message) &&
+      !e.message.includes('sensitive marker'))
+  await assert.rejects(cases.answer(c,'Example'),/reply was not saved/)
+  assert.equal(calls.length,2)
+})
+
 test('network failure hides transport details',async t=>{
   t.mock.method(globalThis,'fetch',async()=>{throw new Error('private')})
   await assert.rejects(cases.list(),e=>e.status===0 && !e.message.includes('private'))
+})
+
+test('only explicit Discovery consent sends the document revision, never file bodies',async t=>{
+  const calls=network(t)
+  const consent={revision:3,approve_excerpts:true}
+  await cases.create('A fictional product description','draft',undefined,consent)
+  await cases.answer(c,'Evening staff',consent)
+  await cases.answer(c,'Local context only')
+  assert.deepEqual(calls[0].body,{case:'A fictional product description',documents:consent})
+  assert.deepEqual(calls[1].body,{answer:'Evening staff',version:4,documents:consent})
+  assert.equal('documents' in calls[2].body,false)
+})
+
+test('attachments retain owner and version through a failed upload and explicit retry',async t=>{
+  const {intake}=await import('../src/api/cases.ts')
+  const calls=[]
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    calls.push({url,init})
+    if(calls.length===1)return Response.json({error:'private details'},{status:503})
+    return Response.json({index_hit:true})
+  })
+  const file=new File(['fictional text'],'Shift notes.txt')
+  await assert.rejects(intake.upload('owner',4,file),e=>e.status===503&&!e.message.includes('private'))
+  assert.equal(calls.length,1)
+  assert.equal((await intake.upload('owner',4,file)).index_hit,true)
+  for(const {url,init} of calls){
+    assert.equal(url,'/api/intake/owner/documents/Shift%20notes.txt?version=4')
+    assert.equal(init.body,file)
+    assert.equal(init.method,'PUT')
+  }
+  await intake.list('draft')
+  assert.equal(calls[2].url,'/api/intake/draft')
+  assert.equal(calls[2].init.method,'GET')
 })

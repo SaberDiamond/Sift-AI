@@ -31,6 +31,23 @@ def discovery_reply(questions=(), **updates):
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_preserve_framing_and_skip_redundant_demand_question(self):
+        question = dict(question="What verified customer demand metrics are available?", fallback="Unknown.")
+        self.reply.return_value = discovery_reply([question, QUESTION], problem="Adoption baseline is 10%.")
+        prompt = "Select a product feature using only simulated interviews."
+        case = self.client.post("/api/cases", json=dict(case=prompt)).json()
+        self.assertEqual(case["brief"]["problem"], prompt)
+        self.assertTrue(case["requires_numerical_review"])
+        self.assertEqual(len(case["questions"]), 1)
+        self.assertIn("workers", case["questions"][0]["question"])
+        self.reply.return_value = discovery_reply([question], problem="Assume a baseline of 35%.")
+        answered = self.client.post("/api/cases/"+case["case_id"]+"/answers",
+                                    json=dict(version=1, answer="Only simulated interviews are available.")).json()
+        self.assertEqual(answered["questions"], [])
+        self.assertEqual(answered["brief"]["problem"], prompt)
+        self.assertTrue(answered["requires_numerical_review"])
+
+
     def setUp(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory(dir=REPOSITORY_ROOT, prefix=".test-"))
         self.root = Path(tmp)
@@ -113,6 +130,50 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(self.client.get(self.url).json()["brief"]["primary_objective"], "Protect rest")
         self.assertEqual(self.reply.call_count, 2)
         self.provider.generate.assert_not_called()
+
+    def test_discovery_unavailable_then_explicit_retry(self):
+        model = "gemini-3.5-flash-lite"
+        runtime = ConsultantRuntime(ConsultantAgent(GeminiProvider(Settings("dummy", model))),
+                                    model, UsageLogger(self.root))
+        app.dependency_overrides[get_runtime] = lambda: runtime
+        headers = {"Idempotency-Key": "125abe85-f516-481b-bcf0-4f0bafcb25fe"}
+        unavailable = httpx.Response(503, json={"error": {
+            "code": 503, "status": "UNAVAILABLE", "message": "sensitive marker"}})
+        ok = httpx.Response(200, json={"candidates": [
+            {"content": {"role": "model", "parts": [{"text": discovery_reply().text}]}}]})
+        with patch("httpx.HTTPTransport.handle_request", side_effect=[unavailable, ok]) as send:
+            failed = self.client.post("/api/cases", json=CASE, headers=headers)
+            self.assertEqual(failed.status_code, 502)
+            self.assertEqual(failed.json(), dict(error="provider_error", provider_http_status=503,
+                                                 provider_category="provider_unavailable"))
+            self.assertEqual(self.client.get("/api/cases").json(), [])
+            self.assertEqual(send.call_count, 1)
+            request = send.call_args.args[0]
+            self.assertIn(model, request.url.path)
+            config = json.loads(request.content)["generationConfig"]
+            self.assertEqual(config["responseMimeType"], "application/json")
+            self.assertEqual(set(config["responseJsonSchema"]["required"]), {"brief", "questions"})
+            log = (self.root / "usage.jsonl").read_text()
+            self.assertNotIn("sensitive marker", log)
+            self.assertNotIn(CASE["case"], log)
+            self.assertEqual(json.loads(log)["provider_http_status"], 503)
+            saved = self.client.post("/api/cases", json=CASE, headers=headers).json()
+            self.assertEqual(saved["status"], "review")
+            replay = self.client.post("/api/cases", json=CASE, headers=headers)
+            self.assertEqual(replay.json(), saved)
+            self.assertEqual(len(self.client.get("/api/cases").json()), 1)
+            self.assertEqual(send.call_count, 2)
+
+    def test_discovery_validation_reasons_are_sanitized(self):
+        for text, reason in [("private marker", "json_invalid"),
+                             ('{"private marker": true}', "schema_violation")]:
+            self.reply.return_value = ProviderResult(text, TokenUsage())
+            response = self.client.post("/api/cases", json=CASE)
+            self.assertEqual(response.status_code, 502)
+            self.assertEqual(response.json()["validation_reason"], reason)
+            log = (self.root / "usage.jsonl").read_text()
+            self.assertEqual(json.loads(log.splitlines()[-1])["validation_reason"], reason)
+            self.assertNotIn("private marker", log + response.text)
 
     def test_malformed_and_excess_questions_fail_closed(self):
         for questions in [[QUESTION, QUESTION], [dict(QUESTION, question=str(i)) for i in range(4)]]:

@@ -5,7 +5,7 @@ import json
 from pydantic import ValidationError
 
 from app.consultant_instructions import INSTRUCTION
-from app import companies, decision
+from app import companies, decision, planning
 from app.reasoning_contracts import CONSULTANT, Strategy
 from app.insights import InsightResult
 from app.providers import PlanProvider
@@ -21,11 +21,23 @@ class InvalidPlanError(Exception):
 class ConsultantAgent:
     def synthesize(self, ask, plan, pool, interpretations) -> Strategy | None:
         """Propose options through the workflow's metered structured call."""
-        if not any(e.qualified and not e.conflict for e in pool.evidence.values()):
+        if not any(pool.supports(k) and not e.conflict for k, e in pool.evidence.items()):
             return None
         payload = dict(planning=plan, catalog=pool.model_dump(exclude={"workflow_id"}),
                        interpretations={k: v.model_dump() for k, v in interpretations.items()})
-        return ask("consultant", None, CONSULTANT, payload, Strategy,
+        instruction = CONSULTANT
+        if any(".scenario" in k for k in pool.evidence):
+            from app.scenario import ASSUMPTIONS
+            instruction += "\n" + ASSUMPTIONS + """
+Use the matching column ID for each alternative. Challenge the estimates and discuss
+sensitivity alongside strategic fit, timing and risk. No automatic winner by proxy.
+Never treat simulations as observed performance."""
+        if pool.scenario_support is not None:
+            instruction += """
+Case simulation mode is active. Use only catalog.scenario_support IDs for conditional
+packet comparisons. Explain that launch spending depends on pilot success. Simulated
+testimony may inform qualitative trade-offs only. Never claim observed demand or returns."""
+        return ask("consultant", None, instruction, payload, Strategy,
                    lambda result: self.comparison(result, pool))
 
     @staticmethod
@@ -44,7 +56,7 @@ class ConsultantAgent:
         for option in strategy.options:
             if not set(option.support + option.counterevidence) <= pool.evidence.keys():
                 raise ValueError("Unknown evidence")
-            if any(not pool.evidence[k].qualified for k in option.support):
+            if any(not pool.supports(k) for k in option.support):
                 raise ValueError("Unqualified support")
             options.append(decision.Option.model_validate(option.model_dump(exclude={"risk", "rationale"})))
         return decision.Comparison(version=pool.version, options=options)
@@ -72,6 +84,8 @@ class ConsultantAgent:
             agent: settings for agent, settings in case["settings"]["effective"].items()
             if any(settings.values())})
         payload.update(companies.context(case.get("company")))
+        if "linked_documents" in case:
+            payload["linked_documents"] = case["linked_documents"]
         result = self.provider.generate(
             instruction=INSTRUCTION, case_json=json.dumps(payload)
         )
@@ -80,4 +94,4 @@ class ConsultantAgent:
         except ValidationError:
             # Never expose validation errors containing the generated payload.
             raise InvalidPlanError(result.usage) from None
-        return plan, result.usage
+        return planning.normalize(plan, brief), result.usage

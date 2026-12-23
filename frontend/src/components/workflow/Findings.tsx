@@ -6,7 +6,7 @@ export function Passage({finding:f}:{finding:Finding}){
   return <div className="item">
     {f.url?.startsWith('https://')?<><a className="link" target="_blank" rel="noreferrer" href={f.url}>{f.title} ↗</a>
       <small>Unverified search excerpt · {f.retrieved_at}</small></>:
-      <small>Retrieved passage · {f.document} {f.page?' · page '+f.page:''} · {f.chunk_id}</small>}
+      <small>{f.simulated?'Simulated passage':'Retrieved passage'} · {f.document} {f.page?' · page '+f.page:''} · {f.chunk_id}</small>}
     <blockquote>{f.evidence}</blockquote></div>
 }
 
@@ -15,9 +15,24 @@ export function Findings({task:t}:{task:Task}){
     {t.result?.retrieval_mode && <small>Retrieval · {t.result.retrieval_mode} · Embedding requests {t.result.embedding_requests}
       {t.result.fallback_reason && ' · Fallback: '+human(t.result.fallback_reason)}</small>}
     {t.error && <div className="notice">{human(t.error)}</div>}
-    {t.value!=null && <p>{t.verification==='human_verified'?'Human-verified number':'Calculated value'} · <strong>{t.value}</strong></p>}
+    {t.comparison && <div className="stack">
+      <strong>Scenario comparison · source {t.dependencies.join(', ')}</strong>
+      <p>{t.scenario_assumptions}</p>
+      {t.comparison.map(o=><div className="item" key={o.inputs.name}>
+        <strong>{o.inputs.name} · Modeled net-ARR proxy ${o.net_arr_proxy}</strong>
+        <p>Expected added ARR ${o.expected_arr} · Expected cost ${o.expected_cost}</p>
+        <small>ARR given launch ${o.conditional_arr} · Expected launch cost ${o.expected_launch} · Spend if passed ${o.pass_spend}</small>
+        {o.sensitivity.map(s=><p key={s}>{s}</p>)}
+      </div>)}
+    </div>}
+    {t.build && <p>{t.simulated?'Simulated scenario · ':''}Build ${t.build.number} · source {1+t.build.source_index}
+      {t.value!=null && t.source_index!=null && <> · Launch ${t.value} · source {1+t.source_index}</>}</p>}
+    {!t.build && t.value!=null && <p>{t.simulated?'Simulated scenario':t.verification==='human_verified'?'Human-verified number':'Calculated value'} · <strong>{t.calculation?.inputs.some(x=>typeof x!=='number' && x.component==='build')?'$':''}{t.value}{t.calculation?.operation==='roi_percent'?'%':''}</strong></p>}
     {t.result?.summary && <p>{t.result.summary}</p>}
     {t.result?.findings?.map((f,i)=><Passage key={i} finding={f}/>)}
+    {!!t.result?.simulated_themes?.length && <div className="notice">Simulated feedback · exploratory only. These are not verified customer responses.
+      {t.result.simulated_themes.map((theme,i)=><details key={i}><summary>{theme.topic} {theme.record_count && ' · '+theme.record_count+' simulated records'} {theme.mixed_signals?'· Mixed signals':''}</summary>
+        {theme.evidence.map((s,j)=><div key={j}><small>{s.source} · {s.reference}</small><blockquote>{s.excerpt}</blockquote></div>)}</details>)}</div>}
     {t.result?.themes?.map((theme,i)=><details key={i}><summary>{theme.topic} · {theme.record_count??'Unknown'} records {theme.mixed_signals?'· Mixed signals':''}</summary>
       {theme.evidence.map((s,j)=><div key={j}><small>{s.origin} · {s.source} · {s.reference}</small><blockquote>{s.excerpt}</blockquote></div>)}</details>)}
   </>

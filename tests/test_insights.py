@@ -99,6 +99,17 @@ class InsightTests(unittest.TestCase):
         state = self.review("approve")
         self.assertEqual(state["tasks"][0]["error"], "no_evidence")
 
+    def test_pmc_simulated_interviews_are_analyzed_separately(self):
+        self.start()
+        self.assign([record("PMC1", "Setup is confusing.", "interview", "simulation"),
+                     record("PMC2", "Hypothetical interview: dashboards are opaque.", "interview")])
+        task = self.review("approve")["tasks"][0]
+        self.assertEqual(task["status"], "completed")
+        self.assertFalse(task["result"]["themes"])
+        themes = task["result"]["simulated_themes"]
+        self.assertEqual({c["reference"] for t in themes for c in t["evidence"]}, {"PMC1", "PMC2"})
+        self.assertTrue(all(c["origin"] == "simulation" for t in themes for c in t["evidence"]))
+
     def test_hypotheses_never_become_evidence(self):
         self.start()
         self.assign(SAMPLE[-2:] + [record("X", "Hypothetical users want CSV export.")])
@@ -131,6 +142,19 @@ class InsightTests(unittest.TestCase):
             self.start()
             self.assign()
             self.assertFalse(self.review("approve")["tasks"][0]["result"]["cache_hit"])
+
+    def test_simulation_header_survives_chunking(self):
+        documents.upload(self.workspace, "packet.md", ("Simulated interviews. " + "context " * 260 +
+                         "Setup is confusing.").encode())
+        self.start(2)
+        self.review("revise", document={"capability": "document", "query": "setup"})
+        self.review("revise", "t2", insights={"capability": "customer_insights", "document_task": "t1"})
+        self.review("approve")
+        doc, task = self.review("approve", "t2")["tasks"]
+        theme = task["result"]["simulated_themes"][0]
+        self.assertIsNone(theme["record_count"])
+        self.assertEqual(theme["evidence"][0]["reference"], doc["result"]["findings"][0]["chunk_id"])
+        self.assertFalse(task["result"]["themes"])
 
     def test_document_citations_and_invalidation(self):
         for text, hit in [("Export is slow.", False), ("Export is slow.", True), ("Export is easy.", False)]:

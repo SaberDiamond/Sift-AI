@@ -39,6 +39,21 @@ class WorkflowTests(unittest.TestCase):
         self.tool = self.enterContext(patch("app.research.configured_tool",
                                            return_value=Mock(search=self.search)))
 
+    def test_compiled_tasks_are_unapproved_and_fail_closed(self):
+        from app.tasks import proposals
+        from app.schemas import Workstream
+        specs = [dict(operation="document", query="feedback"),
+                 dict(operation="customer_insights", sources=["t1"]),
+                 dict(operation="roi_percent", sources=["t1", "t4"]),
+                 dict(operation="unsupported"), dict(operation="research", query="public prices")]
+        work = [Workstream(**PLAN["workstreams"][0], assignment=s) for s in specs]
+        tasks = proposals(work, "linked")
+        self.assertEqual(tasks[1].dependencies, ["t1"])
+        self.assertTrue(tasks[2].limitation and tasks[3].limitation)
+        self.assertTrue(tasks[4].research)
+        self.assertFalse(any(t.approved for t in tasks))
+        self.assertTrue(proposals(work)[0].limitation)
+
     def start(self, count=1):
         work = [dict(PLAN["workstreams"][0], title=f"Analysis {i}") for i in range(count)]
         self.provider.generate.return_value = ProviderResult(
@@ -154,6 +169,70 @@ class WorkflowTests(unittest.TestCase):
         self.review("t1", "approve")
         self.search.assert_not_awaited()
         self.review("t2", "approve")
+
+    def test_approve_plan_exact_scope_and_no_replay(self):
+        self.start(2)
+        self.review("t1", "revise", research=dict(capability="research", query="public prices"))
+        body = dict(action="approve_plan", task_ids=["t1", "t2"], search_ids=["t1"], embedding_ids=[])
+        def submit(expected, **changes):
+            res = self.client.post(self.url + "/review", json=body | changes)
+            self.assertEqual(res.status_code, expected)
+            return res.json()
+        submit(409, version=self.state["version"])
+        self.revise("t2", "sum", [5, 6])
+        body["version"] = self.state["version"]
+        submit(409, search_ids=[])
+        submit(409, task_ids=["t1"])
+        submit(409, embedding_ids=["t2"])
+        self.search.assert_not_called()
+        self.assertEqual(submit(200)["tasks"][1]["value"], 11)
+        submit(409)
+        self.search.assert_awaited_once()
+
+    def test_partial_approval_is_explicit_atomic_and_not_replayed(self):
+        self.start(3)
+        self.revise("t2", "sum", [5, 6])
+        self.revise("t3", "sum", [{"task_id": "t2"}, 1])
+        body = dict(action="approve_plan", task_ids=["t2","t3"], search_ids=[], embedding_ids=[],
+                    version=self.state["version"])
+        def run(**changes):
+            return self.client.post(self.url + "/review", json=body | changes)
+        self.assertEqual(run().status_code, 409)
+        self.assertEqual(run(reject_ids=["t1","t2"],task_ids=["t3"]).status_code,409)
+        self.assertEqual(run(reject_ids=["t1","t1"]).status_code,409)
+        self.assertEqual(self.client.get(self.url).json()["version"],body["version"])
+        result = run(reject_ids=["t1"]).json()
+        self.assertEqual([t["status"] for t in result["tasks"]],["rejected","completed","completed"])
+        self.assertEqual(result["tasks"][2]["value"],12)
+        self.assertEqual(run(reject_ids=["t1"]).status_code,409)
+        self.search.assert_not_called()
+
+    def test_figure_choices_preserve_signs_and_grouping(self):
+        from app.tasks import figures
+        self.assertEqual(figures("USD 12,000.25, -300, -$500, ($200), 2.5%"), ["12000.25", "-300", "2.5"])
+
+    def test_document_roi_with_simulated_inputs(self):
+        ws = documents.create_workspace()
+        documents.upload(ws, "scenario.md", b"Simulated annual benefit USD 15,000.")
+        documents.upload(ws, "cost.md", b"Expense USD 10000.")
+        specs = [dict(operation="document", query="benefit", metric="Benefit USD"),
+                 dict(operation="document", query="expense", metric="Expense USD"),
+                 dict(operation="roi_percent", sources=["t1", "t2"])]
+        work = [dict(PLAN["workstreams"][0], assignment=s) for s in specs]
+        self.provider.generate.return_value = ProviderResult(json.dumps(dict(PLAN, workstreams=work)), TokenUsage())
+        self.state = self.client.post("/api/workflows", params={"workspace_id": ws}, json=approved_case()).json()
+        self.url = "/api/workflows/" + self.state["workflow_id"]
+        for task in ("t1", "t2", "t3"):
+            self.review(task, "approve")
+        self.assertEqual(self.state["tasks"][0]["figure_choices"], [["15000"]])
+        self.assertIsNone(self.state["tasks"][2]["value"])
+        self.review("t1", "verify", 409, source_index=0, number="15")
+        self.review("t1", "verify", source_index=0, number="15000")
+        self.review("t2", "verify", source_index=0, number="10000")
+        result = self.client.get(self.url + "/evidence").json()["evidence"]["t3.value"]
+        self.assertEqual(result["value"], 50)
+        self.assertFalse(result["qualified"])
+        self.assertEqual(result["kind"], "simulation")
 
     def test_attributed_research_requires_verified_number_before_arithmetic(self):
         self.research_pair()

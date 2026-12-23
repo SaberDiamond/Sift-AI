@@ -20,16 +20,27 @@ export const backend={
     return api<Workflow & {proposal:Proposal}>('/workflows'+(workspace?'?workspace_id='+encodeURIComponent(workspace):''),
       'POST',{case_id:c.case_id,version:c.version})
   },
+  approvePlan:(w:Workflow,rejected:string[]=[])=>{
+    const tasks=w.tasks.filter(t=>(t.status==='proposed'||t.status==='approved')&&!rejected.includes(t.task_id))
+    return api<Workflow>(flow(w.workflow_id)+'/review','POST',{
+      action:'approve_plan',version:w.version,...(rejected.length?{reject_ids:rejected}:{}),task_ids:tasks.map(t=>t.task_id),
+      search_ids:tasks.filter(t=>t.research).map(t=>t.task_id),
+      embedding_ids:tasks.filter(t=>t.document?.hybrid).map(t=>t.task_id),
+    })
+  },
   workflow:(id:string)=>api<Workflow>(flow(id)),
+  refreshInsights:(w:Workflow,task_id:string)=>api<Workflow>(flow(w.workflow_id)+'/review','POST',
+    {action:'refresh_insights',version:w.version,task_id}),
+  rebuild:(w:Workflow)=>api<Workflow>(flow(w.workflow_id)+'/review','POST',{action:'rebuild',version:w.version}),
   review:(w:Workflow,task_id:string,change:Review)=>api<Workflow>(flow(w.workflow_id)+'/review','POST',
     {...change,task_id,version:w.version}),
   evidence:(id:string)=>api<Catalog>(flow(id)+'/evidence'),
   decisions:(id:string)=>api<Saved[]>(flow(id)+'/decisions'),
-  compare:(w:Workflow,options:Option[])=>api<Decision>(flow(w.workflow_id)+'/brief','POST',{version:w.version,options}),
-  reason:(w:Workflow,tasks:string[],feedback:boolean)=>{
+  compare:(w:Workflow,options:Option[],simulation=false)=>api<Decision>(flow(w.workflow_id)+'/brief','POST',{version:w.version,options,...(simulation?{case_simulation:true}:{})}),
+  reason:(w:Workflow,tasks:string[],feedback:boolean,simulation=false)=>{
     if(tasks.length>3 || (!feedback && needsTransfer(w)))throw new Error('Check selected tasks and feedback consent.')
     return api<Reasoned>(flow(w.workflow_id)+'/reason','POST',{version:w.version,approve_evidence_synthesis:true,
-      specialist_tasks:tasks,allow_feedback_transfer:feedback})
+      specialist_tasks:tasks,allow_feedback_transfer:feedback,...(simulation?{case_simulation:true}:{})})
   },
 }
 export function needsTransfer(w:Workflow){

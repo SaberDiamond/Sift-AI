@@ -12,11 +12,11 @@ from starlette.concurrency import run_in_threadpool
 from app.config import ConfigurationError, REPOSITORY_ROOT, load_settings
 from app.consultant import ConsultantAgent, InvalidPlanError
 from app.providers import GeminiProvider, ProviderError
-from app.schemas import PlanRequest, PlanResponse, TokenUsage
+from app.schemas import PlanResponse, TokenUsage
 from app.usage import UsageLogger, UsageLogError, estimate
-from app import companies, workflow, documents, decision, reasoning, discovery, preferences, storage
+from app import attachments, companies, workflow, documents, decision, reasoning, discovery, preferences, storage
 from langsmith import tracing_context
-from app.tasks import Review, ReviewConflict, Verify
+from app.tasks import RefreshInsights, Rebuild, PlanApproval, Review, ReviewConflict, Verify
 
 app = FastAPI(title="Sift-AI", version="0.1.0")
 usage_logger = UsageLogger(REPOSITORY_ROOT / ".sift-data" / "logs")
@@ -167,7 +167,7 @@ def read_plan(case_id: UUID) -> PlanResponse:
 
 
 @app.post("/api/cases", response_model=discovery.CaseView, response_model_exclude_none=True)
-def describe_case(request: PlanRequest, runtime: ConsultantRuntime = Depends(get_runtime),
+def describe_case(request: discovery.Description, runtime: ConsultantRuntime = Depends(get_runtime),
                   idempotency_key: UUID | None = Header(None)):
     return discovery.start(request, runtime, idempotency_key)
 
@@ -202,8 +202,14 @@ async def unknown_case(_: Request, __: discovery.UnknownCase):
 def propose_plan(
     request: discovery.PlanInput, runtime: ConsultantRuntime = Depends(get_runtime)
 ) -> PlanResponse | JSONResponse:
+    return cached_plan(request, runtime)
+
+
+def cached_plan(request, runtime, linked_documents=None):
     with discovery.lock:
         case = discovery.approved(request, runtime.model)
+        if linked_documents is not None:
+            case = case | {"linked_documents": linked_documents}
         key = f"plan:{request.case_id}"
         saved = storage.read(key)
         if saved:
@@ -263,7 +269,7 @@ def start_workflow(request: discovery.PlanInput, runtime: ConsultantRuntime = De
     companies.validate_workspace(case, workspace)
     if workspace:
         documents.stats(workspace)
-    proposal = propose_plan(request, runtime)
+    proposal = cached_plan(request, runtime, bool(workspace))
     if isinstance(proposal, JSONResponse):
         return proposal
     return workflow.start(proposal, workspace, case) | {"proposal": proposal}
@@ -280,8 +286,11 @@ def get_workflow(workflow_id: UUID):
 
 
 @app.post("/api/workflows/{workflow_id}/review")
-def review_task(workflow_id: UUID, review: Review | Verify):
+def review_task(workflow_id: UUID, review: Review | Verify | PlanApproval | Rebuild | RefreshInsights):
     try:
+        if isinstance(review, RefreshInsights):
+            with reasoning.reasoning_lock:
+                return workflow.refresh_insights(str(workflow_id), review)
         return workflow.inspect_or_review(str(workflow_id), review)
     except KeyError:
         raise HTTPException(404, "Unknown workflow") from None
@@ -362,14 +371,52 @@ def workspace_stats(workspace_id: UUID):
     return documents.stats(workspace_id)
 
 
-@app.put("/api/workspaces/{workspace_id}/documents/{name}")
-async def upload_document(workspace_id: UUID, name: str, request: Request):
+async def document_bytes(name, request):
     documents.validate_name(name)
     data = bytearray()
     async for block in request.stream():
         if len(data) + len(block) > documents.MAX_BYTES:
             raise HTTPException(413, "Document exceeds 5 MiB")
         data.extend(block)
+
+    return bytes(data)
+
+
+def intake_owner(key, version, *, writing=False):
+    if version is None:
+        cid = attachments.draft_id(key)
+        if writing:
+            with storage.store() as db:
+                if db.execute("SELECT 1 FROM cases WHERE case_id=?", (cid,)).fetchone():
+                    raise ReviewConflict("Reopen the saved case.")
+        return cid
+    state = discovery.current(key, version)
+    if writing and state["status"] == "approved":
+        raise ReviewConflict("Approved case is locked.")
+    return str(key)
+
+
+@app.get("/api/intake/{key}")
+def intake_files(key: UUID, version: int | None = None):
+    return attachments.manifest(intake_owner(key, version))
+
+
+@app.put("/api/intake/{key}/documents/{name}")
+async def intake_upload(key: UUID, name: str, request: Request, version: int | None = None):
+    data = await document_bytes(name, request)
+
+    def index():
+        with discovery.lock:
+            cid = intake_owner(key, version, writing=True)
+            result = attachments.attach(cid, name, data)
+            return {"index_hit": result["index_hit"], "manifest": attachments.manifest(cid)}
+
+    return await run_in_threadpool(index)
+
+
+@app.put("/api/workspaces/{workspace_id}/documents/{name}")
+async def upload_document(workspace_id: UUID, name: str, request: Request):
+    data = await document_bytes(name, request)
 
     def index():
         with workflow.workflow_lock:

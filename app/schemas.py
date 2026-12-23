@@ -25,7 +25,17 @@ class PlanRequest(StrictModel):
     constraints: list[ShortText] = Field(default_factory=list, max_length=20)
 
 
+class Assignment(StrictModel):
+    operation: Literal["document", "build_launch_costs", "research", "customer_insights", "sum", "mean",
+                       "multiply", "subtract", "expected_net_arr", "ratio", "roi_percent", "unsupported"]
+    query: ShortText | None = Field(default=None, max_length=300)
+    metric: ShortText | None = None
+    alternatives: list[ShortText] = Field(default_factory=list, max_length=6, exclude_if=lambda v: not v)
+    sources: list[str] = Field(default_factory=list, max_length=8)
+
+
 class Workstream(StrictModel):
+    assignment: Assignment | None = Field(default=None, exclude_if=lambda value: value is None)
     title: ShortText
     purpose: ShortText
     proposed_steps: list[ShortText] = Field(min_length=1, max_length=10)

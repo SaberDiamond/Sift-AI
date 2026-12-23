@@ -91,3 +91,74 @@ test('preference save and reset are scoped to the selected agent',async t=>{
   assert.deepEqual(calls.slice(1).map(c=>c.body),[{methodology:'RICE'},{}])
   assert.ok(calls.slice(1).every(c=>c.method==='PUT' && c.path==='/api/preferences/consultant'))
 })
+
+test('plan approval names all tasks and external requests without transferring content',async t=>{
+  const calls=mock(t)
+  await backend.approvePlan({...w,tasks:[...w.tasks,{task_id:'t3',status:'rejected',research:{}},
+    {task_id:'t4',status:'proposed',research:{query:'private'}},{task_id:'t5',status:'proposed',document:{hybrid:true}}]})
+  assert.deepEqual(calls[0].body,{action:'approve_plan',version:8,task_ids:['t1','t2','t4','t5'],
+    search_ids:['t4'],embedding_ids:['t5']})
+  assert.equal(calls.length,1)
+})
+
+test('planning reports schema complexity without replay or provider text',async t=>{
+  const calls=mock(t,502,{error:'provider_error',provider_category:'schema_complexity',detail:'private'})
+  await assert.rejects(backend.start(c,'x'),e=>/schema as too complex/.test(e.message)&&!e.message.includes('private'))
+  assert.equal(calls.length,1)
+})
+
+test('local rebuild is versioned and carries no execution approvals',async t=>{
+  const calls=mock(t)
+  await backend.rebuild({...w,version:1})
+  assert.deepEqual(calls,[{path:'/api/workflows/wf/review',method:'POST',body:{action:'rebuild',version:1}}])
+})
+
+test('customer refresh and conditional packet mode require explicit versioned actions',async t=>{
+  const calls=mock(t)
+  await backend.refreshInsights(w,'t5')
+  await backend.compare(w,[],true)
+  await backend.reason(w,[],true,true)
+  await backend.compare(w,[])
+  assert.deepEqual(calls[0],{method:'POST',path:'/api/workflows/wf/review',
+    body:{version:8,task_id:'t5',action:'refresh_insights'}})
+  assert.equal(calls[1].body.case_simulation,true)
+  assert.equal(calls[2].body.case_simulation,true)
+  assert.equal(calls[3].body.case_simulation,undefined)
+})
+
+import {progress,scope,caseSpace} from '../src/components/consultant/progress.ts'
+test('private case space takes precedence and unsupported branches are explicitly declined',async t=>{
+  const calls=mock(t)
+  assert.equal(caseSpace({attachment_workspace:'private',company:{workspace_id:'shared'}}),'private')
+  const draft={...w,tasks:[
+    {task_id:'t1',status:'proposed',capability:'review_only',dependencies:[]},
+    {task_id:'t2',status:'proposed',capability:'data',dependencies:['t1']},
+    {task_id:'t3',status:'proposed',capability:'research',dependencies:[],research:{}},
+  ]}
+  const {included,excluded}=scope(draft)
+  assert.deepEqual(included.map(x=>x.task_id),['t3'])
+  await backend.approvePlan(draft,excluded.map(x=>x.task_id))
+  assert.deepEqual(calls[0].body,{action:'approve_plan',version:8,task_ids:['t3'],
+    search_ids:['t3'],embedding_ids:[],reject_ids:['t1','t2']})
+})
+
+test('progress reflects only pending review events for the next workflow version',()=>{
+  const activity={workflow_id:'wf',pending:[{stage:'review',status:'pending'}],events:[
+    {version:8,task_id:'t2',stage:'execution',outcome:'started'},
+    {version:9,task_id:'t1',stage:'execution',outcome:'started'},
+  ]}
+  const read=a=>progress(w,a).map(row=>row.status)
+  assert.deepEqual(read(activity),['running','proposed'])
+  activity.events.push({...activity.events[1],outcome:'completed'})
+  assert.deepEqual(read(activity),['completed','proposed'])
+  assert.deepEqual(read({...activity,workflow_id:'other'}),['approved','proposed'])
+  assert.deepEqual(read({...activity,pending:[]}),['approved','proposed'])
+})
+
+test('planning distinguishes upstream Gemini 503 from invalid output without retrying',async t=>{
+  const calls=mock(t,502,{error:'provider_error',provider_category:'provider_unavailable',
+    provider_http_status:503,detail:'private'})
+  await assert.rejects(backend.start(c,'x'),e=>e.status===502 && /Gemini was unavailable \(503\)/.test(e.message)
+    && !/valid response|private/.test(e.message))
+  assert.equal(calls.length,1)
+})

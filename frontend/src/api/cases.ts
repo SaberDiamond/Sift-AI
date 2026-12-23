@@ -17,6 +17,25 @@ export class RequestError extends Error {
   }
 }
 
+function discoveryMessage(result: {error?:string, provider_category?:string, validation_reason?:string} | null, creating:boolean) {
+  if (result?.error === 'provider_error') {
+    switch (result.provider_category) {
+      case 'provider_unavailable':
+        return 'Gemini was unavailable (503). ' + (creating ? 'No case was created.' : 'Your reply was not saved.') +
+          ' Try again later. A new request may use quota.'
+      case 'quota_or_rate_limit': return 'Gemini reported a rate or quota limit. Check your quota before retrying.'
+      case 'schema_rejected':
+      case 'schema_complexity': return 'Gemini rejected the discovery response schema. Check model compatibility before retrying.'
+      default: return 'The Gemini request failed. Check the backend usage log before retrying.'
+    }
+  }
+  if (result?.error === 'invalid_output') {
+    return result.validation_reason === 'json_invalid'
+      ? 'Gemini returned unreadable JSON. Discovery did not save this response.'
+      : 'The Consultant could not return a valid response. Discovery did not save this response.'
+  }
+}
+
 export async function api<T>(path: string, method = 'GET', data?: unknown, key?: string, signal?:AbortSignal): Promise<T> {
   try {
     const response = await fetch('/api' + path, {
@@ -31,7 +50,21 @@ export async function api<T>(path: string, method = 'GET', data?: unknown, key?:
         'Number must appear verbatim in the selected excerpt.', 'Approve dependencies first or revise the inputs.',
         'Missing eligible sources or explicit feedback transfer approval.', 'Workflow model changed. Start a new case.']
       const failure = new RequestError(response.status, result?.error)
-      if (safe.includes(result?.detail)) failure.message = result.detail
+      const discovery = method === 'POST' && (path === '/cases' || /^\/cases\/[^/]+\/answers$/.test(path))
+      if (!discovery && result?.error === 'provider_error' &&
+          (result.provider_category === 'provider_unavailable' || result.provider_http_status === 503)) {
+        failure.message = 'Gemini was unavailable (503). Check saved progress before trying again later. A new request may use quota.'
+      } else if (response.status === 502 && result?.error === 'provider_error' &&
+          result?.provider_category === 'schema_complexity' && !discovery) {
+        failure.message = 'Gemini rejected the response schema as too complex. Check Agent activity before retrying.'
+      } else if (discovery && response.status === 502) {
+        failure.message = discoveryMessage(result, path === '/cases') ?? failure.message
+      } else if (path.startsWith('/intake/') && [
+        'Invalid PDF','Encrypted or oversized PDF','File type mismatch','Expected UTF-8 text',
+        'Name already used. Rename the new file.','No readable text. OCR is unavailable.',
+        'Unable to extract document text','Use a plain PDF, TXT or Markdown filename','Too much extracted text',
+      ].includes(result?.error)) failure.message=result.error
+      else if (safe.includes(result?.detail)) failure.message = result.detail
       throw failure
     }
     return response.status===204 ? undefined as T : await response.json()
@@ -54,15 +87,27 @@ export const companies = {
     'PUT',{...fields,workspace_id,version:c.version}),
   remove:(c:Company)=>api<void>('/companies'+path(c.company_id)+'?version='+c.version,'DELETE'),
 }
+export interface Manifest {
+  workspace_id:string
+  revision:number
+  documents:{name:string;digest:string;chunks:number;indexed_at:string}[]
+}
+export type Transfer={revision:number;approve_excerpts:true}
+const intakePath=(id:string,version?:number,name?:string)=>'/intake/'+encodeURIComponent(id)
+  +(name?'/documents/'+encodeURIComponent(name):'')+(version?'?version='+version:'')
+export const intake={
+  list:(id:string,v?:number)=>api<Manifest|null>(intakePath(id,v)),
+  upload:(id:string,v:number|undefined,f:File)=>api<{index_hit:boolean;manifest:Manifest}>(intakePath(id,v,f.name),'PUT',f),
+}
 export const cases = {
   list: () => request<Summary[]>(''),
   open: (id:string) => request<CaseView>(path(id)),
   activity: (id:string) => request<Activity>(path(id)+'/activity'),
-  create: (description:string, key:string, profile?:Company) => request<CaseView>('', 'POST', {
-    case:description.trim(), company:profile?{company_id:profile.company_id,version:profile.version,approve_background_transfer:true}:undefined,
+  create: (description:string, key:string, profile?:Company,documents?:Transfer) => request<CaseView>('', 'POST', {
+    documents,case:description.trim(), company:profile?{company_id:profile.company_id,version:profile.version,approve_background_transfer:true}:undefined,
   }, key),
-  answer: (c:CaseView, answer:string) =>
-    request<CaseView>(path(c.case_id)+'/answers','POST',{version:c.version,answer:answer.trim()}),
+  answer: (c:CaseView, answer:string,documents?:Transfer) =>
+    request<CaseView>(path(c.case_id)+'/answers','POST',{version:c.version,answer:answer.trim(),documents}),
   edit: (c:CaseView, brief:Brief) =>
     request<CaseView>(path(c.case_id)+'/brief','PUT',{version:c.version,brief}),
   approve: (c:CaseView, assumptions:boolean, numbers:boolean) => {

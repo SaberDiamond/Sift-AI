@@ -1,5 +1,6 @@
 """Local, citation-bound comparison of reviewer-proposed options."""
 
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Self
 
@@ -9,7 +10,8 @@ from app.documents import DocumentResult
 from app.insights import HYPOTHETICAL, InsightResult
 from app.research import ResearchResult
 from app.schemas import ShortText, StrictModel
-from app.tasks import Reference, Task, calculate
+from app import scenario
+from app.tasks import checked_table, Reference, Task, calculate, dollar_choices
 
 
 class Evidence(StrictModel):
@@ -32,6 +34,48 @@ class Catalog(StrictModel):
     version: int
     evidence: dict[str, Evidence]
     gaps: list[str]
+    # Absent from ordinary catalogs so existing saved evidence digests remain stable.
+    scenario_support: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    def supports(self, key):
+        if self.scenario_support is not None:
+            return key in self.scenario_support
+        return self.evidence[key].qualified
+
+    def for_simulation(self):
+        """Opt-in projection of the server catalog. Never mutate truth classifications."""
+        allowed = []
+        for key, item in self.evidence.items():
+            if item.kind != "simulation" or item.conflict or item.value is None:
+                continue
+            # Only paired, human-confirmed costs have a .build sibling. Catalog
+            # construction already checked both original amounts and their units.
+            build = item.task_id + ".build"
+            launch = item.task_id + ".value"
+            if (key.startswith(item.task_id + ".scenario") and 1 <= len(item.sources) <= 2
+                    and all(k in self.evidence and self.evidence[k].kind == "simulation"
+                            and not self.evidence[k].conflict for k in item.sources)
+                    and item.inputs == item.sources and self._packet_cost(item.sources[0], "build")
+                    and self._packet_cost(item.sources[0], "launch")):
+                allowed.append(key)
+            elif key in (build, launch) and build in self.evidence and launch in self.evidence:
+                pair = [self.evidence[build], self.evidence[launch]]
+                if all(x.metric and x.kind == "simulation" and not x.conflict and
+                       len(x.sources) == 1 and self._packet_cost(x.sources[0], label)
+                       for x, label in zip(pair, ("build", "launch"))):
+                    allowed.append(key)
+            elif (len(item.inputs) == 2 and item.inputs == item.sources
+                  and all(k in allowed for k in item.inputs)
+                  and item.inputs[0].endswith(".build")
+                  and item.inputs[1] == item.inputs[0].replace(".build", ".value")):
+                allowed.append(key)
+        return self.model_copy(update={"scenario_support": allowed})
+
+    def _packet_cost(self, key, label):
+        passage = self.evidence.get(key)
+        return (passage and passage.kind == "simulation" and not passage.conflict
+                and not re.search(r"\b(?:assum\w*|model.generated|ai.generated|hypothetical|interviews?|testimony)\b", passage.detail, re.I)
+                and re.search(rf"\b(?:costs? to {label}|{label} costs?)\b", passage.detail, re.I))
 
 
 def catalog(workflow_id: str, state: dict) -> Catalog:
@@ -39,6 +83,7 @@ def catalog(workflow_id: str, state: dict) -> Catalog:
     items: dict[str, Evidence] = {}
     gaps = []
     completed = set()
+    tables = {}
     now = datetime.now(timezone.utc)
     for row in state["tasks"]:
         t = Task.model_validate(row)
@@ -49,12 +94,35 @@ def catalog(workflow_id: str, state: dict) -> Catalog:
         if not completed.issuperset(t.dependencies):
             gaps.append(f"{tid} has an unavailable dependency.")
             continue
-        if t.calculation:
-            refs = [f"{ref}.value" for ref in t.dependencies]
+        if t.document and t.document.arr_alternatives:
+            try:
+                tables[tid] = (checked_table(t), f"{tid}.source{t.source_index}")
+            except ValueError:
+                gaps.append(f"{tid} lacks a matching confirmed scenario table.")
+                continue
+        if t.calculation and t.calculation.operation == "expected_net_arr":
+            source = t.dependencies[0]
+            if source not in tables or not t.simulated or t.value is not None:
+                gaps.append(f"{tid} lacks a confirmed scenario dependency.")
+                continue
+            table, ref = tables[source]
+            outcomes = scenario.compare(table.rows)
+            if outcomes != t.comparison or ref not in items:
+                gaps.append(f"{tid} failed scenario recomputation.")
+                continue
+            citations = [ref]
+            if table.rules_index is not None:
+                citations.append(f"{source}.source{table.rules_index}")
+            for i, result in enumerate(outcomes):
+                items[f"{tid}.scenario{i}"] = Evidence(task_id=tid, kind="simulation",
+                    inputs=citations, sources=citations, value=float(result.net_arr_proxy),
+                    detail="Simulated. " + scenario.explain(result, table.reference))
+        elif t.calculation:
+            refs = [x.evidence_id for x in t.calculation.inputs if isinstance(x, Reference)]
             if any(ref not in items for ref in refs):
                 gaps.append(f"{tid} lacks a valid input.")
                 continue
-            values = [items[x.task_id + ".value"].value if isinstance(x, Reference) else x
+            values = [items[x.evidence_id].value if isinstance(x, Reference) else x
                       for x in t.calculation.inputs]
             try:
                 correct = calculate(t.calculation.operation, values) == t.value
@@ -63,12 +131,13 @@ def catalog(workflow_id: str, state: dict) -> Catalog:
             if not correct:
                 gaps.append(f"{tid} failed arithmetic verification. Check the formula and inputs.")
                 continue
-            inputs = [f"{x.task_id}.value" if isinstance(x, Reference) else f"assumed {x}"
+            inputs = [x.evidence_id if isinstance(x, Reference) else f"assumed {x}"
                       for x in t.calculation.inputs]
+            simulated = t.simulated or any(items[r].kind == "simulation" for r in refs)
             items[tid + ".value"] = Evidence(
-                task_id=tid, kind="calculation", inputs=inputs, value=t.value,
-                detail=f"{t.calculation.operation}({', '.join(inputs)}) = {t.value}",
-                sources=refs, qualified=bool(refs) and all(items[r].qualified for r in refs))
+                task_id=tid, kind="simulation" if simulated else "calculation", inputs=inputs, value=t.value,
+                detail=("Simulated: " if simulated else "") + (f"{t.title} ($) — " if any(ref.endswith(".build") for ref in refs) else "") + f"{t.calculation.operation}({', '.join(inputs)}) = {t.value}",
+                sources=refs, qualified=not simulated and bool(refs) and all(items[r].qualified for r in refs))
         elif isinstance(t.result, (ResearchResult, DocumentResult)):
             for i, finding in enumerate(t.result.findings):
                 key = f"{tid}.source{i}"
@@ -84,13 +153,32 @@ def catalog(workflow_id: str, state: dict) -> Catalog:
                     source = f"{finding.document}{page} | {finding.chunk_id}"
                     if version := state.get("planning", {}).get("company_document_version"):
                         source += f" | company profile v{version}"
-                    kind = "document"
+                    kind = "simulation" if finding.simulated or tid in tables else "document"
                 speculative = HYPOTHETICAL.search(finding.evidence)
                 if speculative:
                     kind = "assumption" if speculative.group().lower().startswith("assum") else "simulation"
                 items[key] = Evidence(task_id=tid, kind=kind, detail=finding.evidence,
                                       sources=[source], qualified=kind == "document")
-                if speculative:
+                if t.document and t.document.cost_feature and t.verification == "human_verified":
+                    for component, index, value, label in (
+                        ("build", t.build.source_index if t.build else None,
+                         float(t.build.number) if t.build else None, "build"),
+                        ("value", t.source_index, t.value, "launch"),
+                    ):
+                        if index != i or value not in map(float, dollar_choices(finding.evidence)):
+                            continue
+                        metric = f"{t.document.cost_feature} {label} cost ($)"
+                        simulated = t.simulated or kind != "document"
+                        items[f"{tid}.{component}"] = Evidence(
+                            task_id=tid, kind="simulation" if simulated else "verified_number",
+                            value=value, metric=metric, sources=[key], qualified=not simulated,
+                            detail=("Scenario input: " if simulated else "") + f"{metric} = {value}")
+                    continue
+                if kind in ("simulation", "assumption"):
+                    if t.simulated and t.verification == "human_verified" and t.source_index == i:
+                        items[tid + ".value"] = Evidence(
+                            task_id=tid, kind="simulation", value=t.value, sources=[key],
+                            detail=f"Scenario input: {(t.research or t.document).metric} = {t.value}")
                     continue
                 if t.verification == "human_verified" and t.source_index == i and t.value is not None:
                     metric = (t.research or t.document).metric
@@ -114,6 +202,13 @@ def catalog(workflow_id: str, state: dict) -> Catalog:
                 if theme.opportunity_hypothesis:
                     items[key + ".idea"] = Evidence(task_id=tid, kind="hypothesis",
                         detail=theme.opportunity_hypothesis, sources=[key])
+            if t.result.simulated_themes:
+                gaps.append(f"{tid}: Simulated feedback only for exploration. Validate with real customers.")
+            for i, theme in enumerate(t.result.simulated_themes):
+                items[f"{tid}.simulation{i}"] = Evidence(
+                    task_id=tid, kind="simulation", detail=f"Simulated feedback: {theme.topic}",
+                    sources=list(dict.fromkeys(f"simulation | {c.source} | {c.reference}" for c in theme.evidence)),
+                    conflict=theme.mixed_signals, qualified=False)
             for i, excluded in enumerate(t.result.excluded):
                 if excluded.origin in ("simulation", "assumption"):
                     items[f"{tid}.excluded{i}"] = Evidence(task_id=tid, kind=excluded.origin,
@@ -157,6 +252,7 @@ class Option(StrictModel):
 
 
 class Comparison(StrictModel):
+    case_simulation: bool = Field(default=False, strict=True)
     version: int = Field(strict=True, ge=1)
     options: list[Option] = Field(min_length=1, max_length=5)
 
@@ -194,16 +290,20 @@ class DecisionBrief(Catalog):
     model_calls: Literal[0] = 0
 
 
-def assess(option: Option, evidence: dict[str, Evidence], estimator="reviewer") -> Assessment:
+def assess(option: Option, evidence: dict[str, Evidence], estimator="reviewer", scenario_support=None) -> Assessment:
     refs = option.support + option.counterevidence
     valid = [ref for ref in refs if ref in evidence]
-    basis = [ref for ref in option.support if ref in evidence and evidence[ref].qualified]
+    scenario = scenario_support is not None
+    basis = [ref for ref in option.support if ref in evidence and
+             (ref in scenario_support if scenario else evidence[ref].qualified)]
     reason = None
     if len(valid) != len(refs):
         reason = "Missing, stale or ineligible reference. Check the source tasks."
     elif any(evidence[r].conflict for r in option.support) or any(
-            evidence[r].qualified for r in option.counterevidence):
+            evidence[r].qualified or (scenario and r in scenario_support) for r in option.counterevidence):
         reason = "Resolve conflicting evidence before prioritizing."
+    elif scenario and len(basis) != len(option.support):
+        reason = "Use only confirmed case-packet inputs and their checked calculations as scenario support."
     elif not basis:
         reason = "No qualifying evidence. Verify a source or collect direct feedback."
     if reason:
@@ -213,19 +313,21 @@ def assess(option: Option, evidence: dict[str, Evidence], estimator="reviewer") 
     # Trace back to primary sources so reusing a calculation cannot add votes.
     def roots(key):
         item = evidence[key]
-        if item.kind in ("verified_number", "calculation"):
+        if item.kind in ("verified_number", "calculation") or (scenario and key in scenario_support):
             return set().union(*(roots(k) for k in item.sources))
         if item.kind == "feedback":
             return {s for s in item.sources if s.startswith("direct |")}
         if item.kind == "unverified_search":
             return {item.sources[0].rsplit(" | ", 2)[-2]}
+        if scenario and item.kind == "simulation":
+            return {s.split(" | ")[1].split(":")[0] for s in item.sources if " | " in s}
         return {s.split(" | ")[-1].split(":")[0] for s in item.sources}
 
     coverage = min(3, len(set().union(*(roots(k) for k in basis))))
     confidence = "moderate" if any(evidence[k].kind == "verified_number" for k in basis) else "limited"
     score = 3 * option.impact_estimate + 2 * option.feasibility_estimate + coverage
     score += 4 if confidence == "moderate" else 2
-    conditions = []
+    conditions = ["Case simulation only. Validate assumptions and demand before real-world use."] if scenario else []
     if option.counterevidence:
         conditions.append("Check opposing sources before proceeding.")
     if coverage < 2 and confidence == "limited":
@@ -248,7 +350,10 @@ def assess(option: Option, evidence: dict[str, Evidence], estimator="reviewer") 
 
 def synthesize(pool: Catalog, planning: dict, request: Comparison | None,
                estimator="reviewer") -> DecisionBrief:
-    assessments = [assess(o, pool.evidence, estimator) for o in (request.options if request else [])]
+    if request and request.case_simulation and pool.scenario_support is None:
+        pool = pool.for_simulation()
+    assessments = [assess(o, pool.evidence, estimator, pool.scenario_support)
+                   for o in (request.options if request else [])]
     ranked = sorted((a for a in assessments if a.score is not None),
                     key=lambda a: (a.outcome != "recommended", -a.score, a.option.option_id))
     shortlist = ranked[:3]
@@ -272,11 +377,25 @@ def synthesize(pool: Catalog, planning: dict, request: Comparison | None,
     risks.append(f"{estimator.capitalize()} estimates and evidence mappings require human judgment. Validate before committing.")
     lines = [f'Consultant framing — {planning["summary"]}', f'Objective — {planning["objectives"][0]}',
              outcome.replace("_", " ").capitalize()]
+    if pool.scenario_support is not None:
+        lines.insert(0, "CASE SIMULATION — conditional on the supplied packet. No validated real-world outcomes.")
+        risks.insert(0, "Build plus launch assumes pilot success. Simulated testimony cannot verify demand.")
+    if any(item.kind == "simulation" for item in pool.evidence.values()):
+        lines.append("Simulated findings are exploratory only and do not establish customer demand or financial outcomes.")
+    comparisons = [(k, v) for k,v in pool.evidence.items() if ".scenario" in k]
+    if comparisons:
+        risks.append(scenario.ASSUMPTIONS)
+        lines.append("Scenario assumptions — " + scenario.ASSUMPTIONS)
+        for key, item in comparisons:
+            trace = " | ".join(f"{ref} · {pool.evidence[ref].sources[0]}" for ref in item.sources)
+            lines.append(f"[{key}] {item.detail} [{trace}]")
     for i, a in enumerate(shortlist, 1):
         lines.append(f"{i}. {a.option.title} ({a.outcome}, priority score {a.score}) [{', '.join(a.evidence_ids)}]. "
                      f"{a.reason} Trade-off to check — {a.option.trade_off}")
         for key in a.evidence_ids[:2]:
             item = pool.evidence[key]
+            if ".scenario" in key:
+                continue
             trace = " | ".join(item.sources[:3])
             if item.kind == "calculation":
                 trace = " | ".join(f"{ref} = {pool.evidence[ref].value}" for ref in item.sources[:3])
@@ -292,6 +411,7 @@ def synthesize(pool: Catalog, planning: dict, request: Comparison | None,
     lines.append("The reviewer makes the final decision.")
     return DecisionBrief(
         workflow_id=pool.workflow_id, version=pool.version, evidence=pool.evidence,
+        scenario_support=pool.scenario_support,
         gaps=gaps, consultant_summary=planning["summary"], primary_objective=planning["objectives"][0],
         outcome=outcome, assumptions=planning["assumptions"],
         risks=risks, recommendations=shortlist, alternatives=alternatives,
