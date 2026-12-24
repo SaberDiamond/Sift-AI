@@ -58,7 +58,7 @@ test('feedback requires separate transfer permission even without specialist cal
   assert.throws(()=>backend.reason(complete,['a','b','c','d'],true))
   await backend.reason(complete,['t1'],true)
   assert.deepEqual(calls,[{method:'POST',path:'/api/workflows/wf/reason',body:{
-    version:8,approve_evidence_synthesis:true,specialist_tasks:['t1'],allow_feedback_transfer:true}}])
+    version:8,approve_evidence_synthesis:true,allow_evidence_summary:true,specialist_tasks:['t1'],allow_feedback_transfer:true}}])
 })
 test('failed synthesis does not trigger fallback requests',async t=>{
   const calls=mock(t,502)
@@ -160,5 +160,20 @@ test('planning distinguishes upstream Gemini 503 from invalid output without ret
     provider_http_status:503,detail:'private'})
   await assert.rejects(backend.start(c,'x'),e=>e.status===502 && /Gemini was unavailable \(503\)/.test(e.message)
     && !/valid response|private/.test(e.message))
+  assert.equal(calls.length,1)
+})
+
+test('synthesis reports nested Gemini 503 once without exposing event details',async t=>{
+  const calls=mock(t,502,{error:'reasoning_failed',events:[{outcome:'success'},
+    {outcome:'provider_error',provider_category:'provider_unavailable',provider_http_status:503,detail:'private'}]})
+  await assert.rejects(backend.reason({...w,status:'finished'},[],true,true),
+    e=>e.status===502 && /Gemini was unavailable \(503\)/.test(e.message) && !/valid response|private/.test(e.message))
+  assert.equal(calls.length,1)
+})
+
+test('synthesis validation errors retain the invalid-response message',async t=>{
+  const calls=mock(t,502,{error:'reasoning_failed',events:[{outcome:'invalid_output',validation_reason:'quantity_word'}]})
+  await assert.rejects(backend.reason({...w,status:'finished'},[],true,true),
+    e=>e.status===502 && /valid response/.test(e.message) && !/503/.test(e.message))
   assert.equal(calls.length,1)
 })

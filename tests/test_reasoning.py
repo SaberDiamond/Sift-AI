@@ -42,6 +42,71 @@ LIVE_TENSION = (
 
 
 class JudgmentTests(unittest.TestCase):
+    def test_qualitative_idioms_do_not_mask_claims(self):
+        for phrase, claim in [
+            ("The most demanding step is integration.", "Most customers demand integration."),
+            ("Integration is the most complex step.", "Integration is the most complex step for 75% of teams."),
+            ("A one-time migration may delay adoption.", "A one-time migration costs $900."),
+            ("A one-off review could slow launch.", "A one-off review takes four hours."),
+            ("The most likely risk is confusion.", "The most likely risk affects seven customers."),
+            ("A one-time cost is possible.", "A one-time change doubles throughput."),
+            ("Projected ARR remains uncertain.", "Verified ARR improved."),
+            ("Demand is unproven.", "Guaranteed revenue is substantial."),
+            ("Compare costs cautiously.", "We expect positive ROI."),
+            ("Pilot results may vary.", "Profitability is assured."),
+        ]:
+            with self.subTest(phrase=phrase):
+                result = Strategy.model_validate_json(strategy(candidate() | dict(risk=phrase)).text, strict=True)
+                self.assertEqual(result.options[0].risk, phrase)
+                with self.assertRaises(ValidationError):
+                    Strategy.model_validate_json(strategy(candidate() | dict(risk=claim)).text, strict=True)
+
+    def test_strategic_comparisons_and_measurable_claims(self):
+        pairs = [
+            ("This is the strongest strategic option.", "Most surveyed customers prefer this."),
+            ("Integration presents the most significant execution risk.", "Half of users experienced the issue."),
+            ("A one-time migration may slow onboarding.", "Revenue could double."),
+            ("The alternative has higher implementation complexity.", "The implementation costs twice as much."),
+            ("This is the most durable strategic option.", "80% of customers would adopt the feature."),
+            ("It most closely aligns with our strategy.", "In interviews, most monthly users agreed."),
+            ("It protects what matters most.", "It protects most of our revenue."),
+            ("This is the most cost-effective path.", "This is the most costly path at $20 per user."),
+            ("The safer one still carries risk.", "One paying customer requested this."),
+            ("One of the most significant risks is adoption.", "One of the surveyed customers requested this."),
+            ("The team should double-check integration risk.", "Doubling revenue looks achievable."),
+            ("This is the most likely to succeed.", "This would halve latency."),
+            ("The most practical solution is staged rollout.", "Conversion could grow tenfold."),
+            ("The most developer-friendly option reduces friction.", "The most durable option cuts costs by a third."),
+            ("The most promising customer opportunity is retention.", "The most users prefer this option."),
+        ]
+        for good, bad in pairs:
+            with self.subTest(good=good):
+                option = candidate() | dict(rationale=good, risk=good)
+                parsed = Strategy.model_validate_json(strategy(option).text, strict=True)
+                self.assertEqual(parsed.options[0].rationale, good)
+                for risk in (bad, good + " " + bad):
+                    with self.assertRaises(ValidationError):
+                        Strategy.model_validate_json(strategy(option | dict(risk=risk)).text, strict=True)
+
+    def test_generation_schema_and_stable_option_identity(self):
+        fields = Strategy.model_json_schema()["$defs"]["Candidate"]
+        self.assertNotIn("option_id", fields["properties"])
+        self.assertNotIn("option_id", fields["required"])
+        self.assertEqual(fields["properties"]["title"]["maxLength"], 120)
+        option = candidate("Pilot quiet hours")
+        del option["option_id"]
+        def parse(item):
+            return Strategy.model_validate_json(strategy(item).text, strict=True).options[0]
+        identity = parse(option).option_id
+        for label in ("3", "Option 3", "Pilot #3!", "A.2"):
+            self.assertEqual(parse(option | dict(option_id=label)).option_id, identity)
+        for bad in (dict(title="A"*121), dict(option_id=42), dict(option_id=None)):
+            with self.assertRaises(ValidationError):
+                parse(option | bad)
+        self.assertEqual(parse(option | dict(title="PILOT quiet-hours!")).option_id, identity)
+        with self.assertRaises(ValidationError):
+            Strategy.model_validate_json(strategy(option, option | dict(title="PILOT quiet-hours!")).text)
+
     def test_risk_uses_dated_sources_without_suppressing_quantitative_checks(self):
         option = candidate("Pilot", "t1.source0")
         for risk in ("Source zero describes version 2.1 before 2025-08-17.",
@@ -147,7 +212,7 @@ class ReasoningTests(unittest.TestCase):
         brief = self.request(["t3"]).json()["brief"]
         self.assertTrue(brief["evidence"]["t3.semantic0"]["conflict"])
         self.assertEqual(brief["outcome"], "recommended")
-        self.assertEqual([a["option"]["option_id"] for a in brief["recommendations"]], ["Pilot"])
+        self.assertEqual([a["option"]["title"] for a in brief["recommendations"]], ["Pilot"])
 
     def test_no_keyword_needed_and_no_forced_options(self):
         self.review("t1", "revise", insights=dict(capability="customer_insights", dataset="survey",
@@ -258,7 +323,7 @@ class ReasoningTests(unittest.TestCase):
         result = self.request(["t3"]).json()
         self.assertTrue(result["brief"]["evidence"]["t3.semantic0"]["conflict"])
         self.assertTrue(result["brief"]["evidence"]["t3.theme1"]["conflict"])
-        self.assertEqual([a["option"]["option_id"] for a in result["brief"]["recommendations"]], ["Pilot"])
+        self.assertEqual([a["option"]["title"] for a in result["brief"]["recommendations"]], ["Pilot"])
 
     def test_research_conflict_and_no_promotion(self):
         self.review("t1", "revise", research=dict(capability="research", query="urgent alerts in quiet hours"))

@@ -1,6 +1,7 @@
 """Isolated, simulated figures. Strategy selection stays independent of proxy ordering."""
 from copy import deepcopy
 from decimal import Decimal
+import json
 import unittest
 from unittest.mock import patch
 
@@ -133,9 +134,236 @@ class ScenarioWorkflow(unittest.TestCase):
             else:
                 bad["tasks"][1]["comparison"][0]["expected_cost"] = "0"
             self.assertFalse(decision.catalog("test",bad).for_simulation().scenario_support)
-        self.reply.return_value = strategy(candidate("Beacon", "t2.scenario1"))
+        self.reply.return_value = strategy(candidate("Beacon", self.refs(done)[1]))
         result = self.client.post(self.path+"/reason",json=dict(version=done["version"],
             approve_evidence_synthesis=True,specialist_tasks=[],case_simulation=True)).json()
         self.assertEqual(result["brief"]["outcome"],"conditional")
         self.assertIn("Modeled net-ARR proxy", result["brief"]["text"])
         self.assertIn("realized profit", result["brief"]["text"])
+
+    def confirmed(self, text=TABLE):
+        w = self.start_review(text)
+        table = w["tasks"][0]["scenario_table"]
+        done = self.review(version=w["version"], task_id="t1", action="confirm_scenario",
+                           fingerprint=table["fingerprint"]).json()
+        self.assertEqual(done["status"], "finished")
+        self.consent = dict(version=done["version"], approve_evidence_synthesis=True,
+                            specialist_tasks=[], case_simulation=True)
+        return done
+
+    def refs(self, done):
+        wid = done["workflow_id"]
+        state = workflow.current_state(workflow.config(wid)).values
+        return decision.catalog(wid, state).for_simulation(synthesis=True).scenario_support
+
+    def submit(self, *options):
+        self.reply.return_value = strategy(*options)
+        return self.client.post(self.path+"/reason", json=self.consent)
+
+    def test_realistic_synthesis_ties_replay_and_recovery(self):
+        from app.consultant import ConsultantAgent
+        from app.reasoning_contracts import Strategy
+        done = self.confirmed()
+        refs = self.refs(done)
+        options = [
+            candidate("Pilot Atlas", refs[0]) | dict(option_id="Choice 1",
+                rationale=("Atlas most closely aligns with a retention strategy. The simulated "
+                           "interviews suggest a need for simpler onboarding, but willingness to pay "
+                           "is uncertain. Launch spending depends on pilot success."),
+                risk="Integration is the most demanding step.",
+                trade_off="A one-time migration could slow adoption."),
+            candidate("Validate Beacon", refs[1]) | dict(option_id="B.2!",
+                rationale="Beacon could reduce friction for existing accounts.",
+                risk="The simulated interviews may overstate the need.",
+                trade_off="A narrower release defers broader platform work."),
+            candidate("Explore Cedar Lane", refs[2]) | dict(option_id="3",
+                rationale="Cedar Lane limits launch exposure while demand remains uncertain.",
+                risk=("Integration presents the most substantial execution risk. Pilot conversion "
+                      "may fall short even if early participants respond positively."),
+                trade_off="A one-off review competes with engineering capacity."),
+        ]
+        with patch("app.workflow.run_calculation") as calc:
+            response = self.submit(*options)
+            self.assertEqual(response.status_code, 200)
+            first = response.json()
+            ranked = first["brief"]["recommendations"]
+            self.assertEqual(len(ranked), 3)
+            self.assertEqual(len({r["score"] for r in ranked}), 1)
+            ids = [r["option"]["option_id"] for r in ranked]
+            self.assertEqual(len(set(ids)), 3)
+            self.assertEqual(set(ids), {o["option_id"] for o in first["strategy"]["options"]})
+            wid = done["workflow_id"]
+            state = workflow.current_state(workflow.config(wid)).values
+            pool = decision.catalog(wid, state).for_simulation(synthesis=True)
+            for o in options:
+                del o["option_id"]
+            reverse = Strategy.model_validate_json(strategy(*reversed(options)).text, strict=True)
+            brief = decision.synthesize(pool, state["planning"],
+                                        ConsultantAgent.comparison(reverse, pool), estimator="model")
+            self.assertEqual(ids, [r.option.option_id for r in brief.recommendations])
+            restart(self)
+            replay = self.client.post(self.path+"/reason", json=self.consent).json()
+            self.assertEqual(replay["model_calls"], 0)
+            history = self.client.get(self.path+"/decisions").json()
+            self.assertEqual([item["result"] for item in history], [first])
+            self.reply.assert_called_once()
+            calc.assert_not_called()
+
+    def test_multiple_quantity_claims_with_confirmed_references(self):
+        refs = self.refs(self.confirmed())
+        options = [candidate(name, ref) for name, ref in zip(NAMES, refs)]
+        options[0]["rationale"] = "The most durable option is Atlas. Most surveyed customers prefer this."
+        options[2]["risk"] = "A one-time migration may slow onboarding. The implementation costs twice as much."
+        response = self.submit(*options)
+        self.assertEqual(response.status_code, 502)
+        event = response.json()["events"][0]
+        self.assertEqual(event["validation_count"], 2)
+        self.assertEqual(event["validation_errors"], [
+            dict(path=path, stage="qualitative", reason="quantity_word")
+            for path in ("options[0].rationale", "options[2].risk")])
+        self.assertEqual(self.client.get(self.path+"/decisions").json(), [])
+        self.reply.assert_called_once()
+
+    def test_duplicate_row_and_wrong_attribution_fail_before_save(self):
+        refs = self.refs(self.confirmed())
+        for second in (candidate("Reconsider Atlas", refs[0]), candidate("Beacon", refs[2])):
+            result = self.submit(candidate("Pilot Atlas", refs[0]), second, candidate("Cedar Lane", refs[2]))
+            self.assertEqual(result.status_code, 502)
+            event = result.json()["events"][0]
+            self.assertEqual(event["validation_errors"][0],
+                             dict(path="options[1].support", stage="evidence", reason="evidence_check"))
+        self.assertEqual(self.client.get(self.path+"/decisions").json(), [])
+
+    def test_bounded_diagnostics_in_activity_and_log(self):
+        from app.providers import ProviderResult
+        from app.schemas import TokenUsage
+        done = self.confirmed()
+        refs = self.refs(done)
+        private = "PRIVATE_SENTINEL"
+        bad = [candidate(name, ref) | dict(option_id=9, risk=private+" 12%",
+                                          trade_off=private+" $250.") for name, ref in zip(NAMES, refs)]
+        bad[-1][private] = private
+        result = self.submit(*bad)
+        self.assertEqual(result.status_code, 502)
+        event = result.json()["events"][0]
+        errors = event["validation_errors"]
+        self.assertEqual((event["validation_count"],len(errors)), (10,5))
+        self.assertIn(dict(path="options[0].option_id", stage="schema", reason="string_type"), errors)
+        self.assertIn(dict(path="options[0].trade_off", stage="qualitative", reason="financial_figure"), errors)
+        self.assertIn(dict(path="options[0].risk", stage="qualitative", reason="percentage"), errors)
+        activity = self.client.get("/api/cases/"+done["case_id"]+"/activity")
+        log = (self.root/"usage.jsonl").read_text()
+        for stored in (activity.json()["events"][-1], json.loads(log.splitlines()[-1])):
+            for key in ("validation_count","validation_errors","contract_revision"):
+                self.assertEqual(stored[key], event[key])
+        self.assertNotIn(private, result.text+activity.text+log)
+        self.reply.return_value = ProviderResult("{" + private, TokenUsage())
+        invalid = self.client.post(self.path+"/reason", json=self.consent)
+        parsed = invalid.json()["events"][0]
+        self.assertEqual(parsed["validation_errors"], [dict(path="response",stage="parsing",reason="json_invalid")])
+        self.assertRegex(parsed["contract_revision"], "^[a-f0-9]{16}$")
+        self.assertEqual(parsed["contract_revision"], event["contract_revision"])
+        self.assertNotIn(private, invalid.text+(self.root/"usage.jsonl").read_text())
+
+    def test_financial_rows_reopen_and_revalidate_cache(self):
+        from app import reasoning
+        done = self.confirmed()
+        refs = self.refs(done)
+        with patch("app.workflow.run_calculation") as calc:
+            first = self.submit(*(candidate(name, ref) for name, ref in zip(NAMES, refs)))
+            self.assertEqual(first.status_code, 200)
+            result = first.json()
+            brief = result["brief"]
+            catalog = json.loads(self.reply.call_args.kwargs["context_json"])["catalog"]
+            self.assertEqual(catalog["scenario_support"], refs)
+            self.assertEqual(brief["outcome"], "conditional")
+            amounts = [("3,840,000","1,360,000","2,480,000"), ("2,250,000","1,700,000","550,000"),
+                       ("2,600,000","960,000","1,640,000")]
+            for name, ref, (arr, cost, proxy) in zip(NAMES, refs, amounts):
+                item = brief["evidence"][ref]
+                self.assertEqual(item, catalog["evidence"][ref])
+                self.assertFalse(item["qualified"])
+                self.assertEqual(item["sources"], ["t1.source0"])
+                self.assertIn("simulation.txt", brief["evidence"]["t1.source0"]["sources"][0])
+                summary = item["financial_summary"]
+                self.assertIn(f"Simulated · {name} · USD", summary)
+                self.assertIn(f"Expected added ARR two years after launch {arr}", summary)
+                self.assertIn(f"Expected cost {cost}", summary)
+                self.assertIn(f"Modeled net-ARR proxy {proxy}", summary)
+                self.assertIn(summary, brief["text"])
+            self.assertEqual(result["model_calls"], 1)
+            restart(self)
+            history = self.client.get(self.path+"/decisions").json()
+            self.assertEqual(history[0]["result"], result)
+            for _ in range(2):
+                replay = self.client.post(self.path+"/reason", json=self.consent).json()
+                self.assertEqual(replay["model_calls"], 0)
+            cached = next(v for k,v in reasoning.cache.items() if k[0] == done["workflow_id"])
+            cached.options[0].support = [refs[1]]
+            self.assertEqual(self.client.post(self.path+"/reason", json=self.consent).status_code, 502)
+            cached.options[0].support = [refs[0]]
+            cached.options[0].risk = "Cost is $42."
+            self.assertEqual(self.client.post(self.path+"/reason", json=self.consent).status_code, 502)
+            self.assertEqual(self.client.get(self.path+"/decisions").json(), history)
+            calc.assert_not_called()
+            self.reply.assert_called_once()
+
+    def test_reject_misattribution_or_untrusted_financial_fields(self):
+        refs = self.refs(self.confirmed())
+        base = candidate("Atlas", refs[0])
+        for changes in [dict(title="Fund Beacon"), dict(title="Atlas and Beacon"),
+                        dict(support=[]), dict(support=refs[:2]), dict(support=["t1.source0"]),
+                        dict(support=["t2.scenario0"]), dict(support=[refs[1]]),
+                        dict(support=[refs[0]+".profit"]), dict(support=["missing"]),
+                        dict(metric="profit"), dict(financial_summary="Fake"), dict(amount=2480000)]:
+            with self.subTest(index=self.reply.call_count):
+                self.assertEqual(self.submit(base | changes).status_code, 502)
+        self.assertEqual(self.client.get(self.path+"/decisions").json(), [])
+
+    def test_keep_all_generated_prose_qualitative(self):
+        from app.reasoning_contracts import Strategy
+        base = candidate("Atlas", self.refs(self.confirmed())[0])
+        for field in ("rationale", "trade_off", "risk", "title"):
+            text = "Atlas has a simulated net-ARR proxy of $2.48M."
+            rejected = self.submit(base | {field:text})
+            self.assertEqual(rejected.status_code, 502)
+            self.assertNotIn(text, rejected.text)
+            self.assertEqual(rejected.json()["events"][0]["validation_reason"], "financial_figure")
+        for text in ("Guaranteed returns", "Earned revenue", "Verified ARR", "High ROI",
+                     "Reliable profitability", "Realized revenue", "USD 3690K", "Costs £3.690 million"):
+            self.assertEqual(self.submit(base | dict(risk=text)).status_code, 502)
+        ordinary = strategy(candidate() | dict(rationale="Costs $3,690,000."))
+        with self.assertRaises(ValueError):
+            Strategy.model_validate_json(ordinary.text, strict=True)
+        self.assertEqual(self.client.get(self.path+"/decisions").json(), [])
+
+    def test_ordinary_mode_allows_separate_qualitative_support(self):
+        from app.consultant import ConsultantAgent
+        from app.reasoning_contracts import Strategy
+        done = self.confirmed()
+        wid = done["workflow_id"]
+        pool = decision.catalog(wid, workflow.current_state(workflow.config(wid)).values)
+        pool.evidence["other"] = decision.Evidence(task_id="t3", kind="document",
+                                                   detail="Preference for quiet alerts", qualified=True)
+        ordinary = Strategy.model_validate_json(strategy(candidate("Alerts", "other")).text)
+        self.assertIsNotNone(ConsultantAgent.comparison(ordinary, pool))
+        ordinary.options[0].support = ["t2.scenario0"]
+        with self.assertRaises(ValueError):
+            ConsultantAgent.comparison(ordinary, pool)
+
+    def test_stale_and_cross_workflow_references(self):
+        done = self.confirmed()
+        old = self.refs(done)[0]
+        wid = done["workflow_id"]
+        state = workflow.current_state(workflow.config(wid)).values
+        stale = decision.catalog(wid, state | dict(version=done["version"]-1)).for_simulation(synthesis=True)
+        self.assertNotIn(old, stale.scenario_support)
+        self.assertEqual(self.client.post(self.path+"/reason", json=self.consent | {"version":1}).status_code,409)
+        documents.remove(done["workspace_id"], "simulation.txt")
+        self.assertEqual(self.client.post(self.path+"/reason", json=self.consent).status_code,409)
+        self.reply.assert_not_called()
+        other = self.confirmed()
+        self.assertNotEqual(other["workflow_id"], wid)
+        self.assertNotIn(old, self.refs(other))
+        for ref in (old, stale.scenario_support[0]):
+            self.assertEqual(self.submit(candidate("Atlas", ref)).status_code, 502)

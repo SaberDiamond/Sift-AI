@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from app.consultant_instructions import INSTRUCTION
 from app import companies, decision, planning
-from app.reasoning_contracts import CONSULTANT, Strategy
+from app.reasoning_contracts import CONSULTANT, OptionEvidenceError, Strategy
 from app.insights import InsightResult
 from app.providers import PlanProvider
 from app.schemas import ExecutionPlan, TokenUsage
@@ -25,6 +25,12 @@ class ConsultantAgent:
             return None
         payload = dict(planning=plan, catalog=pool.model_dump(exclude={"workflow_id"}),
                        interpretations={k: v.model_dump() for k, v in interpretations.items()})
+        # Offer only current, eligible keys. The provider constrains its wire
+        # schema to these choices. Always check again against the server catalog.
+        eligible = [k for k, e in pool.evidence.items() if pool.supports(k) and not e.conflict]
+        rows = {k: pool.evidence[k].financial_summary for k in eligible if pool.evidence[k].financial_summary}
+        payload["choices"] = dict(support=list(rows) or eligible, financial=rows,
+                                  deferred=[k for k, e in pool.evidence.items() if e.kind in ("feedback", "note")])
         instruction = CONSULTANT
         if any(".scenario" in k for k in pool.evidence):
             from app.scenario import ASSUMPTIONS
@@ -37,6 +43,11 @@ Never treat simulations as observed performance."""
 Case simulation mode is active. Use only catalog.scenario_support IDs for conditional
 packet comparisons. Explain that launch spending depends on pilot success. Simulated
 testimony may inform qualitative trade-offs only. Never claim observed demand or returns."""
+        if rows:
+            instruction += """
+Choose the matching entry from choices.financial for each alternative, once only.
+Name just that alternative in its title. Explain the reasoning, risks and trade-offs in
+words. The app supplies amounts and citations. Omit ROI, profit and realized revenue."""
         return ask("consultant", None, instruction, payload, Strategy,
                    lambda result: self.comparison(result, pool))
 
@@ -45,19 +56,29 @@ testimony may inform qualitative trade-offs only. Never claim observed demand or
         if not strategy:
             return None
         used = {ref for option in strategy.options for ref in option.support + option.counterevidence}
-        for entry in strategy.deferred:
+        for index, entry in enumerate(strategy.deferred):
             item = pool.evidence.get(entry.evidence_id)
             if not item or item.kind not in ("feedback", "note") or entry.evidence_id in used:
-                raise ValueError("Invalid deferred theme")
+                raise OptionEvidenceError(index, "evidence_id")
             used.add(entry.evidence_id)
         if not strategy.options:
             return None
         options = []
-        for option in strategy.options:
-            if not set(option.support + option.counterevidence) <= pool.evidence.keys():
-                raise ValueError("Unknown evidence")
-            if any(not pool.supports(k) for k in option.support):
-                raise ValueError("Unqualified support")
+        selected_rows = set()
+        for index, option in enumerate(strategy.options):
+            if not set(option.counterevidence) <= pool.evidence.keys():
+                raise OptionEvidenceError(index, "counterevidence")
+            if any(k not in pool.evidence or not pool.supports(k) for k in option.support):
+                raise OptionEvidenceError(index, "support")
+            try:
+                pool.check_financial_support(option)
+            except ValueError:
+                raise OptionEvidenceError(index, "support") from None
+            for ref in option.support:
+                if pool.evidence[ref].financial_summary:
+                    if ref in selected_rows:
+                        raise OptionEvidenceError(index, "support")
+                    selected_rows.add(ref)
             options.append(decision.Option.model_validate(option.model_dump(exclude={"risk", "rationale"})))
         return decision.Comparison(version=pool.version, options=options)
 

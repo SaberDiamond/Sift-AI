@@ -17,6 +17,7 @@ from app.insights import HYPOTHETICAL
 from app.providers import ProviderError
 from app.reasoning_contracts import (
     CUSTOMER, RESEARCH, CustomerReview, ResearchReview, Strategy, validation_details,
+    MAX_DIAGNOSTICS, VALIDATOR_REVISION,
 )
 from app.schemas import StrictModel, TokenUsage
 from app.tasks import ReviewConflict, Task, TaskId
@@ -24,6 +25,7 @@ from app.usage import estimate
 
 
 class Approval(StrictModel):
+    allow_evidence_summary: StrictBool = False
     case_simulation: StrictBool = False
     version: int = Field(strict=True, ge=1)
     approve_evidence_synthesis: StrictBool
@@ -56,9 +58,14 @@ class Event(StrictModel):
     provider_category: str | None = None
     validation_path: str | None = None
     validation_reason: str | None = None
+    validation_count: int | None = None
+    validation_errors: list[dict[str, str]] | None = Field(default=None, max_length=MAX_DIAGNOSTICS)
+    contract_revision: str | None = None
 
 
 class ReasoningResult(StrictModel):
+    fallback: bool = False
+    delivery_key: str | None = None
     request_id: str
     interpretations: dict[TaskId, CustomerReview | ResearchReview]
     feedback_references: dict[TaskId, dict[str, str]]
@@ -74,7 +81,8 @@ class ReasoningErrorResponse(StrictModel):
 
 
 class ReasoningFailed(Exception):
-    def __init__(self, events):
+    def __init__(self, events, request_id):
+        self.request_id = request_id
         self.events = events
         super().__init__("Reasoning unavailable")
 
@@ -182,7 +190,30 @@ def run(wid, approval, runtime):
         if runtime.model != state["settings"]["model"]:
             raise ReviewConflict("Workflow model changed. Start a new case.")
         basis = preferences.digest(pool.model_dump())
-        result = execute(wid, approval, runtime, state["planning"], pool, tasks, batches, state["settings"])
+        delivery = None
+        if approval.allow_evidence_summary:
+            delivery = preferences.digest([wid, basis, approval.model_dump()])
+            for saved in storage.decision_history(wid, pool):
+                body = saved["result"]
+                if body and body.get("delivery_key") == delivery:
+                    return ReasoningResult.model_validate(body).model_copy(update={"events": [], "model_calls": 0})
+        try:
+            result = execute(wid, approval, runtime, state["planning"], pool, tasks, batches, state["settings"])
+        except ReasoningFailed as exc:
+            if not approval.allow_evidence_summary or exc.events[-1]["agent"] != "consultant":
+                raise
+            # Discard model interpretations. Rebuild from the original approved
+            # checkpoint and reject any change since the authorization.
+            _, verified = read_state(wid, approval)
+            if preferences.digest(verified.model_dump()) != basis:
+                raise ReviewConflict("Evidence changed before delivery.") from None
+            if approval.case_simulation:
+                verified = verified.for_simulation(synthesis=True)
+            brief = decision.evidence_summary(verified, state["planning"]["objectives"][0])
+            result = ReasoningResult(brief=brief, fallback=True, strategy=None, interpretations={},
+                feedback_references={}, events=exc.events, request_id=exc.request_id,
+                model_calls=sum(e["model_calls"] for e in exc.events))
+        result.delivery_key = delivery
         storage.save_decision(wid, "reasoning", basis, result)
         return result
 
@@ -191,7 +222,7 @@ def execute(wid, approval, runtime, plan, pool, tasks, batches, settings):
     events = []
     original = pool.model_dump()
     if approval.case_simulation:
-        pool = pool.for_simulation()
+        pool = pool.for_simulation(synthesis=True)
     request_id = str(uuid4())
 
     def fresh():
@@ -206,32 +237,37 @@ def execute(wid, approval, runtime, plan, pool, tasks, batches, settings):
         data = json.dumps(payload, sort_keys=True, ensure_ascii=False)
         key = (wid, approval.version, runtime.model, tid, settings["hashes"][agent],
                prompt, hashlib.sha256(data.encode()).hexdigest())
+        # Fingerprint the static contract only. Preferences and evidence are in data.
+        revision = preferences.digest([VALIDATOR_REVISION, schema.model_json_schema(), prompt])[:16]
         persistent_key = "reason:" + preferences.digest(key)
         saved = None if key in cache else storage.read(persistent_key)
         hit = key in cache or saved is not None
         if not hit:
             storage.reserve(persistent_key, wid, agent)
         usage = TokenUsage(input_tokens=0, output_tokens=0, total_tokens=0) if hit else TokenUsage()
+        resolving = False
         diagnostics = {}
         outcome = "success"
         try:
             if hit:
-                result = cache[key] if key in cache else schema.model_validate(saved, strict=True)
+                data_cached = cache[key].model_dump() if key in cache else saved
+                result = schema.model_validate(data_cached, strict=True)
             else:
                 response = runtime.agent.provider.generate_structured(
                     instruction=prompt, context_json=data, schema=schema)
                 usage = response.usage
                 result = schema.model_validate_json(response.text, strict=True)
+            resolving = True
             validate(result)
         except ProviderError as exc:
             diagnostics = dict(provider_http_status=exc.status, provider_category=exc.category)
             outcome = "provider_error"
         except ValueError as exc:
-            diagnostics = validation_details(exc)
+            diagnostics = validation_details(exc, resolving=resolving)
             outcome = "invalid_output"
         duration = round((monotonic() - started) * 1000)
         event = dict(agent=agent, task_id=tid, cache_hit=hit, duration_ms=duration,
-                     outcome=outcome, **diagnostics)
+                     outcome=outcome, contract_revision=revision, **diagnostics)
         runtime.logger.record(request_id=request_id, model=runtime.model, usage=usage, **event)
         events.append(dict(**event, usage=usage.model_dump(), model_calls=int(not hit),
                            estimated_cost_usd=0 if hit else estimate(usage), tool_invocations=0))
@@ -239,7 +275,7 @@ def execute(wid, approval, runtime, plan, pool, tasks, batches, settings):
         if outcome != "success":
             if not hit:
                 storage.failed(persistent_key)
-            raise ReasoningFailed(events)
+            raise ReasoningFailed(events, request_id)
         if not hit:
             storage.finish(persistent_key, result.model_dump())
         cache[key] = result
@@ -294,6 +330,9 @@ def execute(wid, approval, runtime, plan, pool, tasks, batches, settings):
                        f"\nNext — {strategy.next_investigation}")
         for option in strategy.options:
             if any(a.option.option_id == option.option_id for a in brief.recommendations):
+                for ref in option.support:
+                    if summary := pool.evidence[ref].financial_summary:
+                        brief.text += f"\n[{ref}] {summary}"
                 brief.risks.append(f"{option.title} — {option.risk}")
                 brief.text += f"\n{option.title} — {option.rationale} Risk — {option.risk}"
     references = {tid: {key: row["reference"] for key, row in rows.items()}

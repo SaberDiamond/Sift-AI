@@ -19,7 +19,8 @@ function DecisionDelivery({w,pool,history,locked,synthesize}:{w:Workflow;pool:Ca
   locked:boolean;synthesize:Props['synthesize']}){
   const [allow,consent]=useState(false)
   const [scenario,setScenario]=useState(false)
-  const saved=history.find(d=>d.kind==='reasoning'&&d.result&&!d.stale)
+  const current=history.filter(d=>d.kind==='reasoning'&&d.result&&!d.stale)
+  const saved=current.find(d=>d.result&&'brief' in d.result&&!d.result.fallback)??current[0]
   const items=Object.values(pool.evidence)
   const transfer=needsTransfer(w)
   const costs=w.tasks.some(t=>t.comparison?.length || (t.build && t.simulated && t.verification==='human_verified'))
@@ -39,7 +40,7 @@ function DecisionDelivery({w,pool,history,locked,synthesize}:{w:Workflow;pool:Ca
       {items.some(e=>e.kind==='simulation')&&<div className="notice">Simulated inputs cannot establish real demand or returns.</div>}
       {costs&&<label><input type="checkbox" disabled={locked} checked={scenario} onChange={e=>setScenario(e.target.checked)}/> Case simulation · These confirmed financial figures are supplied scenario inputs. Use them only for conditional comparisons.</label>}
       <div>I can now compare options and explain where the evidence falls short.</div>
-      <small>Google Gemini may receive the planning context, company background, preferences and evidence catalog, including passages. Up to one generation may consume quota. Cached results are reused.</small>
+      <small>Google Gemini may receive the planning context, company background, preferences and evidence catalog, including passages. Up to one generation may consume quota. Saved results are reused. If synthesis fails, I’ll save a local evidence summary without a recommendation or another call.</small>
       {transfer&&<label><input type="checkbox" disabled={locked} checked={allow} onChange={e=>consent(e.target.checked)}/> I authorize sharing feedback context and customer passages with Gemini.</label>}
       <Button disabled={locked||(transfer&&!allow)} onClick={()=>synthesize(allow,scenario)}>Authorize synthesis</Button>
     </>}

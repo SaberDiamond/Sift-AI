@@ -1,16 +1,18 @@
 """Local, citation-bound comparison of reviewer-proposed options."""
 
 import re
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, PrivateAttr, model_validator
 
 from app.documents import DocumentResult
 from app.insights import HYPOTHETICAL, InsightResult
 from app.research import ResearchResult
 from app.schemas import ShortText, StrictModel
 from app import scenario
+from app.preferences import digest
 from app.tasks import checked_table, Reference, Task, calculate, dollar_choices
 
 
@@ -19,6 +21,7 @@ class Evidence(StrictModel):
     kind: Literal["document", "unverified_search", "verified_number", "calculation",
                   "feedback", "note", "hypothesis", "simulation", "assumption"]
     detail: str
+    financial_summary: str | None = Field(default=None, exclude_if=lambda v: v is None)
     sources: list[str] = Field(default_factory=list)
     inputs: list[str] = Field(default_factory=list)
     metric: str | None = None
@@ -30,6 +33,10 @@ class Evidence(StrictModel):
 
 
 class Catalog(StrictModel):
+    # Only populated during server-side recomputation. Keep exact Decimals
+    # out of the wire schema, model context and historical evidence digests.
+    _outcomes: dict[str, scenario.Outcome] = PrivateAttr(default_factory=dict)
+
     workflow_id: str
     version: int
     evidence: dict[str, Evidence]
@@ -42,7 +49,7 @@ class Catalog(StrictModel):
             return key in self.scenario_support
         return self.evidence[key].qualified
 
-    def for_simulation(self):
+    def for_simulation(self, *, synthesis=False):
         """Opt-in projection of the server catalog. Never mutate truth classifications."""
         allowed = []
         for key, item in self.evidence.items():
@@ -69,7 +76,40 @@ class Catalog(StrictModel):
                   and item.inputs[0].endswith(".build")
                   and item.inputs[1] == item.inputs[0].replace(".build", ".value")):
                 allowed.append(key)
-        return self.model_copy(update={"scenario_support": allowed})
+        projection = self.model_copy(update={"scenario_support": allowed})
+        if synthesis and self._outcomes:
+            projection._bind_financial_rows()
+        return projection
+
+    def _bind_financial_rows(self):
+        """Scope model-selectable rows without changing the original catalog or history digest."""
+        evidence = self.evidence.copy()
+        rows = {}
+        for key in self.scenario_support:
+            if key not in self._outcomes:
+                continue
+            row = self._outcomes[key]
+            item = evidence.pop(key)
+            token = digest([self.workflow_id, self.version, key, row.model_dump(mode="json"),
+                            [self.evidence[k].model_dump() for k in item.sources]])[:16]
+            ref = f"{key}_{token}"
+            rows[ref] = row
+            summary = (f"Simulated · {row.inputs.name} · USD · Expected added ARR two years after launch "
+                       f"{row.expected_arr:,f} · Expected cost {row.expected_cost:,f} · "
+                       f"Modeled net-ARR proxy {row.net_arr_proxy:,f}")
+            evidence[ref] = item.model_copy(update={"financial_summary": summary})
+        self.scenario_support = [k for k in self.scenario_support if k not in self._outcomes] + list(rows)
+        self.evidence = evidence
+        self._outcomes = rows
+
+    def check_financial_support(self, option):
+        if self.scenario_support is None or not self._outcomes:
+            return
+        matches = [key for key, row in self._outcomes.items()
+                   if re.search(rf"(?<!\w){re.escape(row.inputs.name)}(?!\w)", option.title, re.I)]
+        if (len(matches) != 1 or option.support != matches or self.evidence[matches[0]].conflict
+                or matches[0] not in self.scenario_support):
+            raise ValueError("Invalid scenario attribution")
 
     def _packet_cost(self, key, label):
         passage = self.evidence.get(key)
@@ -84,6 +124,7 @@ def catalog(workflow_id: str, state: dict) -> Catalog:
     gaps = []
     completed = set()
     tables = {}
+    verified = {}
     now = datetime.now(timezone.utc)
     for row in state["tasks"]:
         t = Task.model_validate(row)
@@ -114,6 +155,7 @@ def catalog(workflow_id: str, state: dict) -> Catalog:
             if table.rules_index is not None:
                 citations.append(f"{source}.source{table.rules_index}")
             for i, result in enumerate(outcomes):
+                verified[f"{tid}.scenario{i}"] = result
                 items[f"{tid}.scenario{i}"] = Evidence(task_id=tid, kind="simulation",
                     inputs=citations, sources=citations, value=float(result.net_arr_proxy),
                     detail="Simulated. " + scenario.explain(result, table.reference))
@@ -231,7 +273,9 @@ def catalog(workflow_id: str, state: dict) -> Catalog:
     for item in items.values():
         if item.kind == "calculation":
             item.conflict = any(items[k].conflict for k in item.sources)
-    return Catalog(workflow_id=workflow_id, version=state["version"], evidence=items, gaps=gaps)
+    pool = Catalog(workflow_id=workflow_id, version=state["version"], evidence=items, gaps=gaps)
+    pool._outcomes = verified
+    return pool
 
 
 class Option(StrictModel):
@@ -290,6 +334,13 @@ class DecisionBrief(Catalog):
     model_calls: Literal[0] = 0
 
 
+def uses_assumption(key, evidence):
+    item = evidence[key]
+    return item.kind == "calculation" and (
+        any(x.startswith("assumed ") for x in item.inputs)
+        or any(uses_assumption(k, evidence) for k in item.sources))
+
+
 def assess(option: Option, evidence: dict[str, Evidence], estimator="reviewer", scenario_support=None) -> Assessment:
     refs = option.support + option.counterevidence
     valid = [ref for ref in refs if ref in evidence]
@@ -334,12 +385,7 @@ def assess(option: Option, evidence: dict[str, Evidence], estimator="reviewer", 
         conditions.append("Corroborate the limited source coverage.")
     if any(evidence[k].complementary_sources for k in basis):
         conditions.append("Test whether the design accommodates the complementary needs.")
-    def uses_assumption(key):
-        item = evidence[key]
-        return item.kind == "calculation" and (
-            any(x.startswith("assumed ") for x in item.inputs) or any(uses_assumption(k) for k in item.sources))
-
-    if any(uses_assumption(k) for k in basis):
+    if any(uses_assumption(k, evidence) for k in basis):
         conditions.append("Verify assumed calculation inputs.")
     return Assessment(option=option, outcome="conditional" if conditions else "recommended",
                       score=score, confidence=confidence, evidence_ids=basis,
@@ -419,3 +465,42 @@ def synthesize(pool: Catalog, planning: dict, request: Comparison | None,
         scoring="Heuristic: 3 × estimated impact + 2 × estimated feasibility + confidence "
                 "(limited 2, moderate 4) + distinct source coverage capped at 3. Recommended first, then score and option ID.",
         text="\n".join(lines))
+
+
+def evidence_summary(pool: Catalog, objective: str) -> DecisionBrief:
+    """Report confirmed results and their provenance, without scoring or model prose."""
+    selected = {}
+    for key, item in pool.evidence.items():
+        if item.conflict or not pool.supports(key) or not item.sources:
+            continue
+        if uses_assumption(key, pool.evidence):
+            continue
+        if item.kind == "simulation" and pool.scenario_support is None:
+            continue
+        selected[key] = item
+    # Preserve the original source trail. Context-only entries are never votes.
+    pending = list(selected)
+    while pending:
+        for ref in selected[pending.pop()].sources:
+            if ref in pool.evidence and ref not in selected:
+                selected[ref] = pool.evidence[ref]
+                pending.append(ref)
+    simulation = pool.scenario_support is not None
+    risks = ["No strategic assessment was completed. Review source quality and missing evidence."]
+    if simulation:
+        risks.append("Simulated inputs do not establish real demand or realized returns.")
+    if any(item.financial_summary for item in selected.values()):
+        risks.append(scenario.ASSUMPTIONS)
+    summary = "Evidence-based fallback summary. Inconclusive. No AI recommendation."
+    gaps = [*pool.gaps, "The available results alone cannot establish a preferred option."]
+    lines = [summary, objective, *risks]
+    for key, item in selected.items():
+        if pool.supports(key):
+            lines.append(f"[{key}] {item.financial_summary or item.detail} [{', '.join(item.sources)}]")
+    followup = "Review the cited results and resolve missing evidence before deciding."
+    return DecisionBrief(workflow_id=pool.workflow_id, version=pool.version,
+        outcome="insufficient_evidence", consultant_summary=summary, primary_objective=objective,
+        evidence=selected, scenario_support=[k for k in pool.scenario_support if k in selected] if simulation else None,
+        assumptions=[], risks=risks, recommendations=[], alternatives=[], gaps=gaps,
+        investigations=[followup], scoring="No ranking was calculated.",
+        text="\n".join([*lines, *gaps, followup]))

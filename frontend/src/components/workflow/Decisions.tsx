@@ -59,27 +59,45 @@ export function SavedBrief({record}:{record:Saved}){
   const result=record.result!
   const brief='brief' in result?result.brief:result
   const strategy='brief' in result?result.strategy:null
+  const fallback='brief' in result && result.fallback
+  const failure='brief' in result ? result.events?.at(-1) : undefined
   const {open,dialog}=useSource(brief)
   return <Card className="panel">
     {brief.scenario_support && <p className="notice">Case simulation · Conditional on the supplied packet.
       Customer testimony is illustrative. These results do not validate real-world demand or returns.</p>}
     <Badge tone={brief.outcome==='recommended'?'green':'amber'}>{human(brief.outcome)}</Badge>
     <h2 className="mt-4">{brief.primary_objective}</h2><p>{brief.consultant_summary}</p>
-    <small>Impact and feasibility are {strategy?'model':'reviewer'} estimates. The reviewer makes the final decision.</small>
+    {fallback?<div className="notice" role="status">
+      <strong>Inconclusive · Local evidence summary</strong>
+      <p>{failure?.outcome==='provider_error'
+        ? (failure.provider_http_status===503?'Gemini was temporarily unavailable (503).':'Gemini could not complete synthesis.')
+        :'The Consultant response failed validation.'} No automatic retry was made.</p>
+      <p>Only reviewed evidence and checked calculations are shown. No option was selected.</p>
+    </div>:<small>Impact and feasibility are {strategy?'model':'reviewer'} estimates. The reviewer makes the final decision.</small>}
     {(['recommendations','alternatives'] as const).map(group=>brief[group].map(({option:o,...a})=>{
       const candidate=strategy?.options.find(item=>item.option_id===o.option_id)
       return <div key={o.option_id} className="item">
         <div className="actions"><h3>{o.title}</h3><Badge>{group==='alternatives'?'Alternative · ':''}{human(a.outcome)}</Badge></div>
         {candidate && <p>{candidate.rationale}</p>}
+        {o.support.map(id=>{
+          const item=brief.evidence[id]
+          if (!brief.scenario_support?.includes(id) || item?.kind!=='simulation' || !item.financial_summary) return null
+          return <div key={id} className="notice">{item.financial_summary}
+            <References ids={item.sources} open={open}/></div>
+        })}
         <small>{a.score!=null?'Score '+a.score+' · ':''}{a.reason}</small>
         <dl><dt>Trade-off</dt><dd>{o.trade_off}</dd>
           {candidate && <><dt>Risk</dt><dd>{candidate.risk}</dd></>}
           <dt>Supporting evidence</dt><dd>{o.support.length?<References ids={o.support} open={open}/>:'None cited'}</dd>
           <dt>Counterevidence</dt><dd>{o.counterevidence.length?<References ids={o.counterevidence} open={open}/>:'None cited'}</dd></dl>
       </div>}))}
-    {Object.entries(brief.evidence).filter(([,item])=>item.kind==='calculation'||item.inputs?.length).map(([id,item])=>
-      <div className="item" key={id}><h3>{item.kind==='simulation'?'Simulated calculation':'Calculation'}</h3>
-        <EvidenceItem id={id} pool={brief} open={open}/></div>)}
+    {Object.entries(brief.evidence).filter(([id,item])=>fallback
+      ? (brief.scenario_support?.includes(id)??item.qualified)
+      : item.kind==='calculation'||item.inputs?.length).map(([id,item])=>
+      <details className="item" key={id}>
+        <summary>{item.financial_summary??(item.kind==='simulation'?'Simulated result':human(item.kind))+' · '+id}</summary>
+        <EvidenceItem id={id} pool={brief} open={open}/>
+      </details>)}
     {strategy && <><h3>Uncertainty</h3><p>{strategy.uncertainty}</p><h3>Assumption challenge</h3><p>{strategy.assumption_challenge}</p>
       {strategy.deferred?.map(d=><div key={d.evidence_id}><References ids={[d.evidence_id]} open={open}/>{d.reason}</div>)}</>}
     {'brief' in result && Object.entries(result.interpretations).map(([task,review])=>{
@@ -160,7 +178,7 @@ export function Decisions({pool,w,history,locked,compare,reason}:Props){
         <Confirm label="Consultant synthesis" disabled={locked} title="Authorize evidence synthesis?" accept="Authorize synthesis" prevent={transfer&&!feedback} onCancel={()=>{consent(false);pick([])}}
           run={()=>{reason(tasks,feedback,simulation);setSimulation(false);consent(false);pick([])}} >
           {simulation && <strong>Case simulation · conditional comparisons only</strong>}
-          <p>Google Gemini may receive planning context, any company background, preferences, the evidence catalog including document passages, and selected interpretations. Up to {1+tasks.length} {tasks.length?'generations':'generation'} can consume quota. Cached results may be reused.</p>
+          <p>Google Gemini may receive planning context, any company background, preferences, the evidence catalog including document passages, and selected interpretations. Up to {1+tasks.length} {tasks.length?'generations':'generation'} can consume quota. Saved results may be reused. If Consultant synthesis fails, a local evidence summary will be saved without a recommendation or another call.</p>
           {eligible.length>0 && <h3>Optional specialist interpretation · up to three</h3>}
           {eligible.map(t=><label className="item block" key={t.task_id}>
             <input type="checkbox" checked={tasks.includes(t.task_id)} disabled={!tasks.includes(t.task_id)&&tasks.length===3}
@@ -172,7 +190,7 @@ export function Decisions({pool,w,history,locked,compare,reason}:Props){
       {local && <Compare pool={pool} simulation={simulation} send={options=>{compare(options,simulation);setSimulation(false)}} close={()=>edit(false)}/>}
     </Card>
     {current?<><label>Saved decisions<select value={current.decision_id} onChange={e=>set(e.target.value)}>
-      {history.map(d=><option key={d.decision_id} value={d.decision_id}>{new Date(d.created_at).toLocaleString()} · {d.kind} {d.stale?'· stale':''}</option>)}</select></label>
+      {history.map(d=><option key={d.decision_id} value={d.decision_id}>{new Date(d.created_at).toLocaleString()} · {d.result&&'brief' in d.result&&d.result.fallback?'Local fallback':d.kind} {d.stale?'· stale':''}</option>)}</select></label>
       {current.stale||!current.result?<div className="notice">The evidence has changed. This decision is no longer current.</div>:
         <SavedBrief key={current.decision_id} record={current}/>}</>:<small>No saved decision briefs.</small>}
   </div>

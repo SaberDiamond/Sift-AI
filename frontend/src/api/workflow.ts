@@ -39,7 +39,7 @@ export const backend={
   compare:(w:Workflow,options:Option[],simulation=false)=>api<Decision>(flow(w.workflow_id)+'/brief','POST',{version:w.version,options,...(simulation?{case_simulation:true}:{})}),
   reason:(w:Workflow,tasks:string[],feedback:boolean,simulation=false)=>{
     if(tasks.length>3 || (!feedback && needsTransfer(w)))throw new Error('Check selected tasks and feedback consent.')
-    return api<Reasoned>(flow(w.workflow_id)+'/reason','POST',{version:w.version,approve_evidence_synthesis:true,
+    return api<Reasoned>(flow(w.workflow_id)+'/reason','POST',{version:w.version,approve_evidence_synthesis:true,allow_evidence_summary:true,
       specialist_tasks:tasks,allow_feedback_transfer:feedback,...(simulation?{case_simulation:true}:{})})
   },
 }

@@ -254,6 +254,9 @@ __marimo__/
 
 /node-compile-cache/
 
-# Local validation captures and case reports
-/docs/screenshots/posthog-v1/
-/docs/screenshots/consultant-phase-2/
+# Keep unreviewed captures, case packets and exports local by default.
+/docs/screenshots/
+*.pdf
+*.zip
+*.xlsx
+*.csv

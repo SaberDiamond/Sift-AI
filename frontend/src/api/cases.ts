@@ -51,8 +51,13 @@ export async function api<T>(path: string, method = 'GET', data?: unknown, key?:
         'Missing eligible sources or explicit feedback transfer approval.', 'Workflow model changed. Start a new case.']
       const failure = new RequestError(response.status, result?.error)
       const discovery = method === 'POST' && (path === '/cases' || /^\/cases\/[^/]+\/answers$/.test(path))
-      if (!discovery && result?.error === 'provider_error' &&
-          (result.provider_category === 'provider_unavailable' || result.provider_http_status === 503)) {
+      // Synthesis wraps the upstream failure in the final reasoning event.
+      const last = result?.error === 'reasoning_failed' && Array.isArray(result.events)
+        ? result.events.at(-1) : undefined
+      const provider = result?.error === 'provider_error' ? result
+        : last?.outcome === 'provider_error' ? last : undefined
+      if (!discovery && provider &&
+          (provider.provider_category === 'provider_unavailable' || provider.provider_http_status === 503)) {
         failure.message = 'Gemini was unavailable (503). Check saved progress before trying again later. A new request may use quota.'
       } else if (response.status === 502 && result?.error === 'provider_error' &&
           result?.provider_category === 'schema_complexity' && !discovery) {

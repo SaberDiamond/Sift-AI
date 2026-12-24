@@ -47,6 +47,9 @@ class UsageLogger:
         provider_category: str | None = None,
         validation_path: str | None = None,
         validation_reason: str | None = None,
+        validation_count: int | None = None,
+        validation_errors: list[dict[str, str]] | None = None,
+        contract_revision: str | None = None,
         agent: Literal["consultant", "research", "customer_insights"] = "consultant",
         cache_hit: bool | None = None,
         task_id: str | None = None,
@@ -61,6 +64,8 @@ class UsageLogger:
             "duration_ms": duration_ms,
             "usage": usage.model_dump(),
         }
+        if contract_revision:
+            entry["contract_revision"] = contract_revision
         if cache_hit is not None:
             entry.update(cache_hit=cache_hit, model_calls=int(not cache_hit), task_id=task_id)
         cost = 0 if cache_hit else estimate(usage)
@@ -71,6 +76,8 @@ class UsageLogger:
             entry["provider_category"] = provider_category
         if outcome == "invalid_output" and validation_reason:
             entry.update(validation_path=validation_path, validation_reason=validation_reason)
+            if validation_errors:
+                entry.update(validation_count=validation_count, validation_errors=validation_errors)
         try:
             with self._lock:
                 path = self.directory / "usage.jsonl"

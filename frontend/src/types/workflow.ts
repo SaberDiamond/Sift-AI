@@ -58,7 +58,7 @@ export interface Workflow {
 export interface Catalog {
   scenario_support?:string[]
   version:number;gaps:string[]
-  evidence:Record<string,{task_id:string;kind:string;detail:string;sources:string[];inputs:string[];qualified:boolean;
+  evidence:Record<string,{task_id:string;kind:string;detail:string;financial_summary?:string;sources:string[];inputs:string[];qualified:boolean;
     conflict:boolean;complementary_sources:string[]}>
 }
 export interface Option {
@@ -71,6 +71,8 @@ export interface Decision extends Catalog {
   alternatives:Assessment[];assumptions:string[];risks:string[];investigations:string[];scoring:string;text:string
 }
 export interface Reasoned {
+  fallback?:boolean
+  events?:{outcome:string;provider_http_status?:number|null;validation_reason?:string|null}[]
   interpretations:Record<string,{
     assessments?:{source_id:string;relevance:string;credibility:string;rationale:string;implication:string}[]
     contradictions?:{sources:string[];tension:string}[]

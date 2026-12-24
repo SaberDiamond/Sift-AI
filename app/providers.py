@@ -10,7 +10,7 @@ from google.genai import errors, types
 from pydantic import BaseModel
 
 from app.config import Settings
-from app.reasoning_contracts import CustomerReview
+from app.reasoning_contracts import CustomerReview, Strategy
 from app.schemas import ExecutionPlan, TokenUsage
 
 
@@ -73,6 +73,31 @@ def _response_schema(schema: type[BaseModel], context_json: str) -> dict:
         simplify(contract)
         for definition in contract["$defs"].values():
             simplify(definition)
+        return contract
+    if schema is Strategy:
+        payload = json.loads(context_json)
+        choices = payload.get("choices")
+        if not choices:
+            return contract
+        # A short closed list for ordinary cases. Avoid blowing up decoder
+        # complexity on large catalogs. Local eligibility checks always run.
+        candidate = contract["$defs"]["Candidate"]["properties"]
+        support = candidate["support"]
+        if len(choices["support"]) <= 64:
+            support["items"] = {"type": "string", "enum": choices["support"]}
+        references = list(payload.get("catalog", {}).get("evidence", {}))
+        if 0 < len(references) <= 64:
+            candidate["counterevidence"]["items"] = {"type": "string", "enum": references}
+        if choices["financial"]:
+            support["maxItems"] = 1
+        if not choices["deferred"]:
+            contract["properties"].pop("deferred")
+            contract["$defs"].pop("DeferredTheme")
+        elif len(choices["deferred"]) <= 64:
+            contract["$defs"]["DeferredTheme"]["properties"]["evidence_id"] = {
+                "type": "string", "enum": choices["deferred"]}
+        for node in (candidate["counterevidence"], contract["properties"].get("deferred", {})):
+            node.pop("default", None)
         return contract
     if schema is not CustomerReview:
         return contract
