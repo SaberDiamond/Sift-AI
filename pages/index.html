@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sift AI · A decision workspace for product teams</title>
+<meta name="description" content="Follow one product decision from a Consultant conversation through specialist review, financial modeling and an evidence-backed Decision Brief.">
+<link rel="icon" href="assets/sift.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><nav class="wrap"><a class="brand" href="./"><img src="assets/sift.svg" alt="">Sift AI</a>
+<a class="wide" href="#workflow">Workflow</a><a class="wide" href="#team">Specialists</a><a class="wide" href="#architecture">Architecture</a>
+<a href="https://github.com/SaberDiamond/Sift-AI">GitHub ↗</a><a class="btn small" href="demo/">Try demo →</a></nav></header>
+<main>
+<section class="hero"><div class="wrap split">
+<div><span class="tag">Product decision workspace</span>
+<h1>Which idea is worth <em>building?</em></h1>
+<p>Bring your customer interviews, cost estimates and competing ideas to one Consultant. Sift AI coordinates specialist agents and shows the evidence behind each recommendation.</p>
+<div class="actions"><a class="btn" href="demo/">Try Interactive Demo →</a><a class="watch" href="#film">▷ &nbsp;Watch 1:14</a></div></div>
+<figure><div class="office"><img src="assets/01-agent-office.jpg" alt="The Consultant at the central meeting table surrounded by four specialist robots in Sift AI’s 3D office"></div>
+<figcaption><span>Agent Office</span> Actual application capture</figcaption></figure>
+</div></section>
+<section id="workflow" class="wrap section">
+<span class="tag">The workflow</span><h2>From first question to final decision.</h2>
+<div class="columns">
+<article><b>01</b><h3>Frame the decision</h3><p>Describe the problem and attach documents. The Consultant asks what matters most and drafts a brief you can correct.</p><a class="line" href="assets/03-consultant.jpg">View conversation ↗</a></article>
+<article><b>02</b><h3>Approve the work</h3><p>Review the proposed investigation and what leaves your device. Check extracted figures against the original passages.</p><a class="line" href="assets/06-financial-comparison.jpg">View comparison ↗</a></article>
+<article><b>03</b><h3>Challenge the result</h3><p>Open the citations, compare the costs and question the assumptions. If evidence falls short, the brief can stay inconclusive.</p><a class="line" href="assets/07-decision-brief.jpg">View Decision Brief ↗</a></article>
+</div></section>
+<section class="tint" id="team"><div class="wrap section split">
+<div><span class="tag">Inside the office</span><h2>Four specialists.<br>One Consultant.</h2>
+<p>The Consultant plans the investigation and brings the results together. The office reflects each agent’s saved activity.</p>
+<a class="line" href="assets/01-agent-office.jpg">Open full office screenshot ↗</a></div>
+<div>
+<details open><summary>Documents</summary>Indexes PDF, Markdown and text files locally. Retrieves passages with source references and reuses unchanged documents.</details>
+<details><summary>Customer Insights</summary>Groups feedback into themes and links them to the original records. Simulated testimony stays separate from real customer evidence.</details>
+<details><summary>Data</summary>Uses Python to calculate expected revenue and costs from confirmed values. Conditional launch costs depend on pilot success.</details>
+<details><summary>Research</summary>Checks external sources when authorized. Search excerpts remain unverified until reviewed.</details>
+</div></div></section>
+<section class="wrap section split" id="film"><div><span class="tag">Product walkthrough · 74 seconds</span>
+<h2>One pilot budget.<br>Three contenders.</h2><p>Follow Atlas, Beacon and Cedar Lane from the first question to a conditional recommendation. Use full screen for fine print. This silent tour uses the real interface with fictional evidence and scripted AI responses.</p>
+<a class="line" href="demo/">Explore the same case yourself →</a></div>
+<video controls playsinline preload="none" poster="assets/Sift-AI-Cover.jpg" src="assets/demo.mp4" aria-label="Captioned silent Sift AI walkthrough with fictional evidence and scripted responses"> <a href="assets/demo.mp4">Watch the MP4</a></video></section>
+<section class="dark" id="architecture"><div class="wrap section"><span class="tag">Under the hood</span><h2>How a decision comes together</h2>
+<div class="columns">
+<article><h3>React + Three.js</h3><p>The workspace and 3D office read the same case state. The conversation keeps reviews, source checks and approvals together.</p></article>
+<article><h3>FastAPI + LangGraph</h3><p>Pydantic validates structured Gemini responses. The workflow runs up to two independent specialists at a time and pauses for approvals.</p></article>
+<article><h3>SQLite + Python</h3><p>Checkpoints preserve progress. Local retrieval finds source passages, and deterministic calculations supply financial figures for the brief.</p></article>
+</div>
+<div class="actions"><a class="btn" href="https://github.com/SaberDiamond/Sift-AI#run-locally">Local setup ↗</a><a href="https://github.com/SaberDiamond/Sift-AI">View on GitHub ↗</a></div></div></section>
+</main></body></html>

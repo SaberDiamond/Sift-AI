@@ -1,0 +1,48 @@
+.wrap{max-width:1100px}
+.notice{font-size:14px;color:#51449c;margin:24px 0;font-weight:600}
+.layout{display:grid;grid-template-columns:215px 1fr;gap:32px;padding-bottom:64px}
+aside{padding-top:22px}
+aside ol{padding:0;list-style:none}
+button{cursor:pointer;color:inherit;font:inherit;font-weight:600;border:none;background:none}
+aside ol button{display:block;width:100%;text-align:left;padding:12px;border-radius:10px;font-size:15px}
+aside ol button[aria-current]{background:#e2defe;color:#4938a5}
+button:disabled{cursor:default;opacity:.52}
+#scene{padding:clamp(22px,4vw,48px);background:white;border-radius:22px;border:1px solid var(--border);box-shadow:0 14px 44px #34327c09;min-width:0}
+h1{font-size:clamp(30px,3.4vw,44px);outline:none;letter-spacing:-.04em}
+h3{font-size:21px;margin-top:24px}
+p,details{font-size:16px}
+summary{font-size:17px}
+blockquote,.note{background:#f4f3fc;border-radius:14px;padding:20px;margin:22px 0}
+blockquote{border-left:4px solid #9982ed}
+.btn:not(.small){background:#5947bb;color:white}
+.btn:not(.small):hover{background:#44359e}
+label{display:flex;gap:12px;cursor:pointer;font-size:16px;align-items:baseline;padding:12px;border:1px solid var(--border);border-radius:12px;margin:12px 0}
+label:has(:checked){background:#f4f3fe;border-color:#8876eb}
+input{accent-color:var(--purple)}
+fieldset{padding:0;border:none;margin:18px 0;min-width:0}
+legend{font-weight:650}
+.actions{justify-content:space-between;gap:10px;margin-top:22px}
+table{width:100%;font-size:15px;text-align:right;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:10px 4px;border-bottom:1px solid var(--border)}
+tr>:first-child{text-align:left}
+strong,output{color:#4938a5}
+output{display:block;font-size:1.2em;font-weight:bold}
+#slider{width:100%}
+.final{background:#e5faf6;padding:18px;border-radius:12px}
+@media(max-width:800px){
+.layout{display:block}
+aside{padding:0}
+aside .tag{display:none}
+aside ol{display:flex;gap:5px}
+aside ol li{flex:1}
+aside ol button{padding:6px;text-align:center;background:#e8e8f8}
+aside ol span{display:none}
+.notice{font-size:13px;margin:16px 0}
+table{font-size:13px}
+td,th{padding:7px 2px}
+#scene{padding:18px}
+}
+
+.plan{padding-left:1.3em}
+.plan li{margin:.6em 0}
+@media(max-width:380px){table{font-size:12px}#scene{padding:14px}aside ol button{min-height:40px}}

@@ -1,7 +1,6 @@
 """Local, citation-bound comparison of reviewer-proposed options."""
 
 import re
-import re
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Self
 
@@ -101,6 +100,48 @@ class Catalog(StrictModel):
         self.scenario_support = [k for k in self.scenario_support if k not in self._outcomes] + list(rows)
         self.evidence = evidence
         self._outcomes = rows
+
+    def strategy_context(self):
+        """Project checked rows for reasoning without changing the evidence used for delivery."""
+        catalog = self.model_dump(exclude={"workflow_id"}, exclude_none=True)
+        rows = {key: self._outcomes[key] for key in self.scenario_support or []
+                if self.evidence[key].financial_summary and not self.evidence[key].conflict}
+        if not rows:
+            return catalog, {}
+
+        # Group equal values together. An ordering says nothing about the size
+        # of a gap, or which option should win on strategic grounds.
+        def descending(metric):
+            groups = {}
+            for row in rows.values():
+                groups.setdefault(metric(row), []).append(row.inputs.name)
+            return [groups[value] for value in sorted(groups, reverse=True)]
+
+        catalog["simulated_high_to_low"] = {
+            "expected_added_arr": descending(lambda row: row.expected_arr),
+            "expected_cost": descending(lambda row: row.expected_cost),
+            "modeled_net_arr_proxy": descending(lambda row: row.net_arr_proxy),
+            "upfront_build_cost": descending(lambda row: row.inputs.build),
+            "launch_cost_if_passed": descending(lambda row: row.inputs.launch),
+            "pilot_pass_probability": descending(lambda row: row.inputs.pilot),
+            "target_hit_probability_given_launch": descending(lambda row: row.inputs.hit),
+        }
+        evidence = catalog["evidence"]
+        table_sources = set()
+        for key, row in rows.items():
+            item = evidence[key]
+            for field in ("financial_summary", "detail", "value", "inputs"):
+                item.pop(field, None)
+            item["proxy_sign"] = ("negative" if row.net_arr_proxy < 0 else
+                                  "positive" if row.net_arr_proxy > 0 else "zero")
+            item["has_proxy_crossover"] = bool(row.sensitivity)
+            # The first citation is the table. Keep a separate payoff-rule
+            # passage and customer context, even when they share a document.
+            table_sources.update(evidence[item["sources"][0]]["sources"])
+        for item in evidence.values():
+            if table_sources.intersection(item["sources"]):
+                item["detail"] = "Confirmed simulation inputs. See simulated_high_to_low."
+        return catalog, {key: row.inputs.name for key, row in rows.items()}
 
     def check_financial_support(self, option):
         if self.scenario_support is None or not self._outcomes:

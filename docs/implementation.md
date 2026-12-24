@@ -13,11 +13,15 @@ This flag never grants approval to run a task, share feedback or use simulation 
 
 1. The server checks workflow version, completion, model and transfer consent.
    It rebuilds the evidence catalog from approved results and checks source freshness.
-2. The Consultant supplies eligible support and deferral choices. For small catalogs
-   the provider also restricts the wire schema to allowed keys, separately for support,
-   counterevidence and deferred themes. Lists above 64 entries rely on local checks.
-   Gemini supplies strategic judgments. The server assigns IDs, checks financial
-   attribution and renders amounts from deterministic calculations.
+2. The Consultant supplies eligible references in the request context. Gemini
+   receives a shallow strategy schema with required fields, scalar types and
+   arrays. Optional deferred themes appear only when eligible. The schema omits
+   catalog enums, references to definitions and length, count and numeric bounds.
+   Strict Pydantic validation still enforces the original bounds. The server checks
+   citations against the current catalog, assigns IDs, checks financial attribution
+   and renders amounts from deterministic calculations. Offline tests intercept
+   the installed Google SDK after serialization. This verifies the request format
+   but cannot establish acceptance by the live model or its decoder limits.
 3. A provider or validation failure in the final Consultant call triggers a fresh
    evidence check. The local summary excludes rejected prose, conflicting findings
    and calculations that depend on assumed inputs. It retains source links and
@@ -27,6 +31,16 @@ This flag never grants approval to run a task, share feedback or use simulation 
 4. SQLite stores both forms of delivery in decision history. A repeat request with
    the same workflow, evidence and authorization can recover a saved result without
    generating again. Inspect the original history entry for usage and failure metadata.
+
+For confirmed simulated ARR comparisons, the Consultant receives a separate
+view of the catalog. It lists alternatives from high to low for each metric,
+groups ties and includes the proxy sign and whether a tested probability can
+change the proxy leader. This ordering does not measure gap size. The request
+links each label to a scoped row key and leaves exact financial rows, table
+excerpts and formulas in the local evidence record. Separate rules, customer
+passages and planning text may still contain numbers. All generated judgments
+must remain qualitative. The application rejects invalid output without editing
+the model's claims. The saved brief uses the original, full catalog.
 
 For the financial comparison, expected added ARR equals the pilot pass probability
 times the weighted hit and miss ARR conditional on launch. Expected cost equals

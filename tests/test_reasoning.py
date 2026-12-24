@@ -393,5 +393,9 @@ class ReasoningTests(unittest.TestCase):
             for schema in (ResearchReview, Strategy):
                 GeminiProvider(Settings("dummy", "mock")).generate_structured(
                     instruction="Review", context_json="{}", schema=schema)
-                self.assertEqual(generate.call_args.kwargs["config"].response_json_schema,
-                                 schema.model_json_schema())
+                wire = generate.call_args.kwargs["config"].response_json_schema
+                if schema is Strategy:
+                    self.assertNotIn("$defs", wire)
+                    self.assertIn("options", wire["required"])
+                else:
+                    self.assertEqual(wire, schema.model_json_schema())

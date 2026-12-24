@@ -75,30 +75,26 @@ def _response_schema(schema: type[BaseModel], context_json: str) -> dict:
             simplify(definition)
         return contract
     if schema is Strategy:
-        payload = json.loads(context_json)
-        choices = payload.get("choices")
-        if not choices:
-            return contract
-        # A short closed list for ordinary cases. Avoid blowing up decoder
-        # complexity on large catalogs. Local eligibility checks always run.
-        candidate = contract["$defs"]["Candidate"]["properties"]
-        support = candidate["support"]
-        if len(choices["support"]) <= 64:
-            support["items"] = {"type": "string", "enum": choices["support"]}
-        references = list(payload.get("catalog", {}).get("evidence", {}))
-        if 0 < len(references) <= 64:
-            candidate["counterevidence"]["items"] = {"type": "string", "enum": references}
-        if choices["financial"]:
-            support["maxItems"] = 1
-        if not choices["deferred"]:
+        # Keep the decoder independent of catalog size. The Consultant supplies
+        # eligible keys in context and validates selections after strict parsing.
+        choices = json.loads(context_json).get("choices", {})
+        if not choices.get("deferred"):
             contract["properties"].pop("deferred")
-            contract["$defs"].pop("DeferredTheme")
-        elif len(choices["deferred"]) <= 64:
-            contract["$defs"]["DeferredTheme"]["properties"]["evidence_id"] = {
-                "type": "string", "enum": choices["deferred"]}
-        for node in (candidate["counterevidence"], contract["properties"].get("deferred", {})):
-            node.pop("default", None)
-        return contract
+
+        def shape(node):
+            # Strategy has only acyclic object, array and scalar fields.
+            if "$ref" in node:
+                return shape(contract["$defs"][node["$ref"].split("/")[-1]])
+            result = {"type": node["type"]}
+            if node["type"] == "object":
+                result["properties"] = {k: shape(v) for k, v in node["properties"].items()}
+                result["required"] = node["required"]
+                result["additionalProperties"] = False
+            elif node["type"] == "array":
+                result["items"] = shape(node["items"])
+            return result
+
+        return shape(contract)
     if schema is not CustomerReview:
         return contract
 

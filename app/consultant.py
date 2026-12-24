@@ -21,33 +21,31 @@ class InvalidPlanError(Exception):
 class ConsultantAgent:
     def synthesize(self, ask, plan, pool, interpretations) -> Strategy | None:
         """Propose options through the workflow's metered structured call."""
-        if not any(pool.supports(k) and not e.conflict for k, e in pool.evidence.items()):
-            return None
-        payload = dict(planning=plan, catalog=pool.model_dump(exclude={"workflow_id"}),
-                       interpretations={k: v.model_dump() for k, v in interpretations.items()})
-        # Offer only current, eligible keys. The provider constrains its wire
-        # schema to these choices. Always check again against the server catalog.
         eligible = [k for k, e in pool.evidence.items() if pool.supports(k) and not e.conflict]
-        rows = {k: pool.evidence[k].financial_summary for k in eligible if pool.evidence[k].financial_summary}
+        if not eligible:
+            return None
+        catalog, rows = pool.strategy_context()
+        payload = dict(planning=plan, catalog=catalog,
+                       interpretations={k: v.model_dump() for k, v in interpretations.items()})
         payload["choices"] = dict(support=list(rows) or eligible, financial=rows,
                                   deferred=[k for k, e in pool.evidence.items() if e.kind in ("feedback", "note")])
         instruction = CONSULTANT
-        if any(".scenario" in k for k in pool.evidence):
-            from app.scenario import ASSUMPTIONS
-            instruction += "\n" + ASSUMPTIONS + """
-Use the matching column ID for each alternative. Challenge the estimates and discuss
-sensitivity alongside strategic fit, timing and risk. No automatic winner by proxy.
-Never treat simulations as observed performance."""
         if pool.scenario_support is not None:
             instruction += """
-Case simulation mode is active. Use only catalog.scenario_support IDs for conditional
-packet comparisons. Explain that launch spending depends on pilot success. Simulated
-testimony may inform qualitative trade-offs only. Never claim observed demand or returns."""
+Case simulation only. Use simulated testimony as context, never evidence of real demand.
+Launch spending depends on pilot success. Recommendations must be conditional."""
         if rows:
             instruction += """
-Choose the matching entry from choices.financial for each alternative, once only.
-Name just that alternative in its title. Explain the reasoning, risks and trade-offs in
-words. The app supplies amounts and citations. Omit ROI, profit and realized revenue."""
+choices.financial maps support keys to alternative names. For each proposed option,
+copy its name as title and its single matching key into support. Use each key once.
+Do not cite table passages as support. The app attaches exact figures and sources.
+simulated_high_to_low orders each metric separately, with ties grouped. Do not infer
+gap sizes. Build is paid regardless of pilot outcome. Failure means no launch or added
+ARR. The proxy compares expected added annual recurring revenue at the scenario horizon
+less expected upfront and conditional spending. It is not a measure of realized returns.
+has_proxy_crossover means varying a pilot or launch probability alone can change
+the proxy leader. It does not predict that change. Discuss sensitivity to pilot and launch assumptions, customer fit and execution risk.
+Do not select a winner solely by proxy. Explain implications in words only."""
         return ask("consultant", None, instruction, payload, Strategy,
                    lambda result: self.comparison(result, pool))
 

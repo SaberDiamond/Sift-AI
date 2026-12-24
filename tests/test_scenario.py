@@ -274,14 +274,29 @@ class ScenarioWorkflow(unittest.TestCase):
             self.assertEqual(first.status_code, 200)
             result = first.json()
             brief = result["brief"]
-            catalog = json.loads(self.reply.call_args.kwargs["context_json"])["catalog"]
+            context = json.loads(self.reply.call_args.kwargs["context_json"])
+            catalog = context["catalog"]
+            self.assertEqual(context["choices"]["financial"], dict(zip(refs, NAMES)))
             self.assertEqual(catalog["scenario_support"], refs)
+            order = catalog["simulated_high_to_low"]
+            self.assertEqual(order["expected_added_arr"], [["Atlas"], ["Cedar Lane"], ["Beacon"]])
+            self.assertEqual(order["expected_cost"], [["Beacon"], ["Atlas"], ["Cedar Lane"]])
+            self.assertEqual(order["modeled_net_arr_proxy"], [["Atlas"], ["Cedar Lane"], ["Beacon"]])
+            self.assertEqual(order["pilot_pass_probability"], [["Cedar Lane"], ["Beacon"], ["Atlas"]])
+            self.assertTrue(catalog["evidence"][refs[0]]["has_proxy_crossover"])
+            self.assertNotIn("$", json.dumps(catalog))
+            self.assertNotIn("2,480,000", json.dumps(context))
+            self.assertIn("$16M", brief["evidence"]["t1.source0"]["detail"])
             self.assertEqual(brief["outcome"], "conditional")
             amounts = [("3,840,000","1,360,000","2,480,000"), ("2,250,000","1,700,000","550,000"),
                        ("2,600,000","960,000","1,640,000")]
             for name, ref, (arr, cost, proxy) in zip(NAMES, refs, amounts):
                 item = brief["evidence"][ref]
-                self.assertEqual(item, catalog["evidence"][ref])
+                projected = catalog["evidence"][ref]
+                self.assertEqual(projected["sources"], item["sources"])
+                self.assertEqual(projected["proxy_sign"], "positive")
+                self.assertFalse({"financial_summary", "value", "detail"} & projected.keys())
+                self.assertIn("Expected cost:", item["detail"])
                 self.assertFalse(item["qualified"])
                 self.assertEqual(item["sources"], ["t1.source0"])
                 self.assertIn("simulation.txt", brief["evidence"]["t1.source0"]["sources"][0])
@@ -307,6 +322,17 @@ class ScenarioWorkflow(unittest.TestCase):
             self.assertEqual(self.client.get(self.path+"/decisions").json(), history)
             calc.assert_not_called()
             self.reply.assert_called_once()
+
+    def test_simulation_context_preserves_ties_and_downside(self):
+        done = self.confirmed(TABLE.replace("$1.4M", "$1.2M").replace("$16M", "$3M"))
+        refs = self.refs(done)
+        result = self.submit(*(candidate(name, ref) for name, ref in zip(NAMES, refs)))
+        self.assertEqual(result.status_code, 200)
+        catalog = json.loads(self.reply.call_args.kwargs["context_json"])["catalog"]
+        self.assertEqual(catalog["simulated_high_to_low"]["upfront_build_cost"],
+                         [["Atlas", "Beacon"], ["Cedar Lane"]])
+        self.assertEqual(catalog["evidence"][refs[0]]["proxy_sign"], "negative")
+        self.assertLess(result.json()["brief"]["evidence"][refs[0]]["value"], 0)
 
     def test_reject_misattribution_or_untrusted_financial_fields(self):
         refs = self.refs(self.confirmed())

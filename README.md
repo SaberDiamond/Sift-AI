@@ -2,7 +2,13 @@
 
 Sift AI helps a product manager decide which initiative to investigate or pilot. A persistent Consultant conversation brings together customer feedback, company documents and financial assumptions. The reviewer can trace a recommendation back to the passages and calculations behind it.
 
-**V1 is a local, single-reviewer application.** The full workflow has been exercised offline with scripted model responses. The latest synthesis contract still needs a successful live Gemini check.
+**V1 is a local, single-reviewer application.** One controlled Gemini synthesis produced a validated Decision Brief that persisted in an isolated copy of a completed investigation. This verifies one case, with broader model reliability still unproven.
+
+[Website source](pages/) · [Interactive demo source](pages/demo/) · [Run locally](#run-locally)
+
+![Agent Office with the Consultant at the meeting table and four specialist stations](pages/assets/01-agent-office.jpg)
+
+The images and [74-second video](pages/assets/demo.mp4) use a fictional pilot decision and scripted AI responses. The application renders actual workflow state. The static walkthrough illustrates the steps without executing agents.
 
 ## From a question to a decision
 
@@ -11,7 +17,13 @@ Sift AI helps a product manager decide which initiative to investigate or pilot.
 3. **Check the evidence.** Open source passages, confirm financial inputs and follow actual task progress in the workspace or 3D office.
 4. **Review the Decision Brief.** Compare trade-offs, risks, assumptions and next steps. Return to the saved conversation to inspect the evidence again.
 
+![The Consultant asks whether to prioritize growth or limit upfront spending](pages/assets/03-consultant.jpg)
+
 For example, a pilot may have a low build cost but an expensive launch. The Data Agent weights conditional launch spending by the probability of passing the pilot. The Consultant can weigh that exposure against customer needs and strategic fit. A modeled net-ARR proxy is a scenario comparison only. It cannot establish profitability.
+
+![Data Agent comparing modeled net ARR, costs and sensitivity across three simulated pilots](pages/assets/06-financial-comparison.jpg)
+
+![Saved conditional Decision Brief with a source-linked calculation and execution risk](pages/assets/07-decision-brief.jpg)
 
 If Gemini is unavailable or the Consultant response fails validation, the authorized workflow saves an **inconclusive local evidence summary** with checked results and citations. It makes no recommendation and performs no automatic retry. The reviewer retains the final decision.
 
@@ -30,7 +42,9 @@ See the [implementation notes](docs/implementation.md) for API examples and safe
 
 ## Run locally
 
-Use Python 3.12 with SQLite FTS5, Node.js and npm. The frontend was tested with Node 26.11.1. From a fresh checkout, install the pinned project dependencies.
+**Website only.** Serve the self-contained `pages/` directory with `python3 -m http.server 8080 --bind 127.0.0.1 --directory pages`. Open the [local site](http://127.0.0.1:8080/) or [guided demo](http://127.0.0.1:8080/demo/). No build, backend or key is required. Only this directory is intended for a future Pages artifact.
+
+**Full application.** Use Python 3.12 with SQLite FTS5, Node.js and npm. The frontend was tested with Node 26.11.1. From a fresh checkout, install the pinned project dependencies.
 
 ```sh
 python3.12 -m venv .venv
@@ -54,7 +68,7 @@ Open the two local links printed in the terminal. Both fictional investigations 
 | Atlas, Beacon and Cedar Lane | A scripted conditional comparison with cited financial results |
 | Willow, Birch and Elm | A simulated 503 outage and a saved local summary without a winner |
 
-Stop the preview with Ctrl+C to discard its temporary cases. Public screenshots of the office, approval card and Decision Brief are pending review.
+Stop the preview with Ctrl+C to discard its temporary cases.
 
 ### Run the regular application
 
@@ -94,6 +108,6 @@ The [release tests](tests/test_release.py) exercise intake, clarification, appro
 
 ## Verification and limits
 
-- Discovery, planning and individual specialist reasoning have passed live checks. Previous live synthesis attempts encountered provider unavailability and rejected responses. The revised contract and fallback have offline coverage. Live Brave Search remains unverified.
+- Discovery, planning and individual specialist reasoning have passed live checks. Previous live synthesis attempts encountered provider unavailability and rejected responses. The current contract succeeded once live. The fallback has offline coverage. Live Brave Search remains unverified.
 - Source links establish provenance. Reviewers still need to judge relevance, assumptions and the quality of model reasoning. Simulations cannot validate real customer demand.
-- Future work includes live evaluation of the revised contract, broader document layouts and smaller frontend bundles. Shared deployment would need authentication and stronger isolation.
+- Future work includes broader live evaluation, broader document layouts and smaller frontend bundles. Shared deployment would need authentication and stronger isolation.

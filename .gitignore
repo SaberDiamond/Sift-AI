@@ -260,3 +260,8 @@ __marimo__/
 *.zip
 *.xlsx
 *.csv
+
+# Only the reviewed, compressed portfolio video belongs in Git.
+*.mp4
+*.mp4.sb-*
+!pages/assets/demo.mp4
