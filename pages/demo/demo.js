@@ -83,7 +83,7 @@ function show(n,focus=true){
   if(n===3) reached=3
   step=n
   reached=Math.max(n,reached)
-  document.querySelector('#steps').innerHTML=stages.map((s,i)=>`<li><button aria-label="${i+1}. ${s}" data-step="${i}" ${i===step?'aria-current="step"':''} ${i>reached?'disabled':''}>0${i+1} <span>> · ${s}</span></button></li>`).join('')
+  document.querySelector('#steps').innerHTML=stages.map((s,i)=>`<li><button aria-label="${i+1}. ${s}" data-step="${i}" ${i===step?'aria-current="step"':''} ${i>reached?'disabled':''}>0${i+1} <span> · ${s}</span></button></li>`).join('')
   const actions=['Ask the Consultant','Review plan','Approve demo plan','Compare pilots','Open Decision Brief','Try another priority']
   scene.innerHTML=`<span class="tag">${stages[n]} · ${n+1} of 6</span><h1 tabindex="-1">${titles[n]}</h1>${content()}
     <div class="actions">${n?'<button id="back">← Back</button>':''}<button id="next" class="btn" ${n===3?'disabled':''}>${actions[n]} →</button></div>`
