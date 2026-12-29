@@ -1,6 +1,8 @@
 # Multi-Agent Decision Platform
 ## Product Requirements Document (PRD) v1.1
 
+> **Historical planning document.** This specification records the original goals and working name. For implemented Sift AI V1 features, verification limits and the separate scripted demo, see the [README](../README.md).
+
 **Date:** December 19, 2026  
 **Status:** Updated MVP specification (persistent knowledge and intelligent reuse)  
 **Target development window:** 3–4 focused days, AI-assisted  

@@ -34,7 +34,8 @@ class InsightTests(unittest.TestCase):
     def setUp(self):
         folder = self.enterContext(tempfile.TemporaryDirectory(dir=REPOSITORY_ROOT, prefix=".test-"))
         self.enterContext(patch.object(documents, "ROOT", Path(folder)))
-        self.client = self.enterContext(TestClient(app))
+        self.client = self.enterContext(TestClient(app, base_url="http://127.0.0.1:5173",
+            headers={"Origin": "http://127.0.0.1:5173"}))
         self.workspace = documents.create_workspace()
         self.provider = Mock()
         runtime = ConsultantRuntime(ConsultantAgent(self.provider), "test", Mock())

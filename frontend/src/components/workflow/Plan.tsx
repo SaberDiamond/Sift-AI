@@ -138,7 +138,7 @@ export function Plan({w,proposal,locked,submit,approve,rebuild}:{rebuild:()=>voi
       {w.workspace_id && <Link className="link" to={'/knowledge?id='+w.workspace_id}>Linked document workspace</Link>}
       {w.status==='awaiting_review' && <div className="stack mt-4">
         {canRebuild && <Confirm label="Rebuild assignments locally" disabled={locked} title="Update this draft?" run={rebuild}>
-          <p>Recompile the saved proposal for review. The original stays saved. No agent runs or external requests.</p>
+          <p>Recompile the saved proposal for review. The original stays saved. No agents run or send external requests.</p>
         </Confirm>}
         <p>{canRebuild?'Try rebuilding the draft before manually adjusting unsupported tasks.':blocked?'Revise or reject unassigned work and unresolved dependencies in Advanced settings.':
           'Review the proposed work below. You can change or decline individual tasks in Advanced settings.'}</p>

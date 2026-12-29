@@ -4,11 +4,11 @@
 
 Sift AI helps a product manager decide which initiative to investigate or pilot. A persistent Consultant conversation brings together customer feedback, company documents and financial assumptions. The reviewer can trace a recommendation back to the passages and calculations behind it.
 
-**V1 is a local, single-reviewer application.** One controlled Gemini synthesis produced a validated Decision Brief that persisted in an isolated copy of a completed investigation. This verifies one case, with broader model reliability still unproven.
+**V1 is a working local prototype for one reviewer.** One controlled Gemini synthesis produced a validated Decision Brief that persisted in an isolated copy of a completed investigation. This verifies one case, with broader model reliability still unproven.
 
 ![Agent Office with the Consultant at the meeting table and four specialist stations](pages/assets/01-agent-office.jpg)
 
-The images and [74-second video](pages/assets/demo.mp4) use a fictional pilot decision and scripted AI responses. The application renders actual workflow state. The static walkthrough illustrates the steps without executing agents.
+The images and [74-second video](pages/assets/demo.mp4) use a fictional pilot decision and scripted AI responses. The application renders actual workflow state. The public demo runs in the browser with scripted responses and local scenario arithmetic. It does not call Gemini or run the specialist workflow.
 
 ## From a question to a decision
 
@@ -91,7 +91,7 @@ cd frontend
 npm run dev
 ```
 
-Open the address Vite prints, normally [localhost](http://127.0.0.1:5173). Keep both servers on loopback. The app has no multi-user authentication. Keep `.sift-data/`, logs, uploads and unreviewed screenshots private. Authorized external calls may transmit excerpts and consume quota.
+Open the address Vite prints, normally [localhost](http://127.0.0.1:5173). Keep both servers on loopback. The local API checks the host and browser origin but has no user authentication. Do not expose it to a network. See the [local request rules](docs/implementation.md#local-request-rules) for API clients. Keep `.sift-data/`, logs, uploads and unreviewed screenshots private. Authorized external calls may transmit excerpts and consume quota.
 
 ## Offline checks
 
@@ -110,4 +110,4 @@ The [release tests](tests/test_release.py) exercise intake, clarification, appro
 
 - Discovery, planning and individual specialist reasoning have passed live checks. Previous live synthesis attempts encountered provider unavailability and rejected responses. The current contract succeeded once live. The fallback has offline coverage. Live Brave Search remains unverified.
 - Source links establish provenance. Reviewers still need to judge relevance, assumptions and the quality of model reasoning. Simulations cannot validate real customer demand.
-- Future work includes broader live evaluation, broader document layouts and smaller frontend bundles. Shared deployment would need authentication and stronger isolation.
+- Future work includes more live evaluations, additional document layouts and smaller frontend bundles. Shared deployment would need authentication and stronger isolation.

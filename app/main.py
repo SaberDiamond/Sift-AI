@@ -1,5 +1,6 @@
 """Local HTTP entry point and dependency wiring."""
 
+import re
 from dataclasses import dataclass
 from time import monotonic
 from uuid import UUID, uuid4
@@ -20,6 +21,28 @@ from app.tasks import RefreshInsights, Rebuild, PlanApproval, Review, ReviewConf
 
 app = FastAPI(title="Sift-AI", version="0.1.0")
 usage_logger = UsageLogger(REPOSITORY_ROOT / ".sift-data" / "logs")
+
+
+@app.middleware("http")
+async def local_requests(request: Request, call_next):
+    """Guard the local browser boundary before parsing bodies or opening storage."""
+    hosts = request.headers.getlist("host")
+    if len(hosts) != 1 or not re.fullmatch(
+        r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", hosts[0], re.I
+    ):
+        return JSONResponse({"error": "invalid_host"}, status_code=400)
+
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        # Vite preserves the browser's Host. Never trust forwarded host headers.
+        origins = request.headers.getlist("origin")
+        if origins:
+            allowed = origins == ["http://" + hosts[0].lower()]
+        else:
+            # An HTML form cannot set this header. It is not a credential.
+            allowed = request.headers.getlist("x-sift-local") == ["1"]
+        if not allowed:
+            return JSONResponse({"error": "invalid_origin"}, status_code=403)
+    return await call_next(request)
 
 
 @dataclass(frozen=True)

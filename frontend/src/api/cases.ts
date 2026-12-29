@@ -4,6 +4,7 @@ export class RequestError extends Error {
   status: number
   constructor(status: number, code?: string) {
     const messages: Record<number,string> = {
+      403: 'Request blocked. Open Sift AI at the local address printed by the server.',
       404: 'The requested item was not found. Check the selected case or workspace.',
       413: 'Documents must be at most 5 MiB.',
       409: code === 'numerical_review_required' ? 'Review the flagged figures before approving.'

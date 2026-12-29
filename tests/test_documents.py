@@ -20,7 +20,8 @@ class DocumentTests(unittest.TestCase):
     def setUp(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory(dir=REPOSITORY_ROOT, prefix=".test-"))
         self.enterContext(patch.object(docs, "ROOT", Path(tmp)))
-        self.client = self.enterContext(TestClient(app))
+        self.client = self.enterContext(TestClient(app, base_url="http://127.0.0.1:5173",
+            headers={"Origin": "http://127.0.0.1:5173"}))
         self.ws = self.client.post("/api/workspaces").json()["workspace_id"]
         self.base = "/api/workspaces/" + self.ws
         self.path = self.base + "/documents/report.md"

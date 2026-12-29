@@ -5,6 +5,17 @@ Run commands from the repository root. Use the [project overview](../README.md)
 for current setup and verification status. Earlier examples may use the advanced
 API directly or omit fields introduced in later milestones.
 
+## Local request rules
+
+Run the API over HTTP on loopback. It accepts only `127.0.0.1`, `localhost`
+and `[::1]` hosts. Vite preserves the browser host and port. Browser writes
+must have a matching HTTP origin. A missing origin requires an explicit
+`X-Sift-Local: 1` header on writes from non-browser clients, including the
+API examples below. An invalid or null origin is rejected even with that header.
+
+These checks limit unwanted browser requests. They do not authenticate
+local processes or isolate users on a shared machine. Keep the API private.
+
 ## Decision delivery in V1
 
 The Consultant and advanced review screen both send `allow_evidence_summary: true`
@@ -157,7 +168,7 @@ npm run dev
 Open the loopback address Vite prints, normally http://127.0.0.1:5173.
 The development proxy sends relative `/api` requests to 127.0.0.1:8000.
 Keep credentials in the backend only. Vite environment file loading is disabled.
-Production hosting would require a same-origin API proxy and SPA route fallback.
+A shared deployment would also need authentication, access controls and user isolation.
 
 - Home shows the interactive office and recent cases. Cases supports title search
   and reopening. Workspace creates a case or resumes `/workspace/:id`.
@@ -290,10 +301,8 @@ poll while workflow requests are pending. Activity displays recorded
 agent, task, stage, outcome, elapsed time, token usage, cache and tool data
 where available. The server exposes start events for specialist execution,
 review actions and final outcomes. A pending operation can be interrupted,
-so check its status before displaying an active agent. For a later office
-view, use those same events and task IDs for workstation interactions.
-Physical movement and idle locations would be presentation choices.
-Streaming transport and the interactive 3D office remain future work.
+so check its status before displaying an active agent. The 3D office uses saved activity to display agent states.
+Movement is illustrative. V1 polls for updates rather than streaming events.
 
 ## Start here — Case Discovery and approval
 
@@ -1015,7 +1024,7 @@ model. Standalone server startup was not part of the check.
 Run commands from the repository root using a local Python 3.12 virtual
 environment. For a fresh checkout, create it with `python3.12 -m venv .venv`.
 Dependency changes and live requests need separate approval. See [AGENTS.md](../AGENTS.md)
-for development boundaries. There is no tested lockfile yet.
+for development boundaries. The frontend uses package-lock.json. Python dependencies use requirements files.
 
 Install into the existing local virtual environment:
 

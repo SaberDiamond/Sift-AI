@@ -29,7 +29,8 @@ class WorkflowTests(unittest.TestCase):
         self.runtime = ConsultantRuntime(ConsultantAgent(self.provider), "test", self.logger)
         app.dependency_overrides[get_runtime] = lambda: self.runtime
         self.addCleanup(app.dependency_overrides.clear)
-        self.client = TestClient(app)
+        self.client = TestClient(app, base_url="http://127.0.0.1:5173",
+            headers={"Origin": "http://127.0.0.1:5173"})
         self.addCleanup(self.client.close)
         self.calc = self.enterContext(patch("app.tasks.calculate", wraps=calculate))
         self.search = AsyncMock(return_value=[{

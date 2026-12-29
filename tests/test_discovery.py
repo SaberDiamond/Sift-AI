@@ -52,7 +52,8 @@ class DiscoveryTests(unittest.TestCase):
         tmp = self.enterContext(tempfile.TemporaryDirectory(dir=REPOSITORY_ROOT, prefix=".test-"))
         self.root = Path(tmp)
         self.enterContext(patch.object(documents, "ROOT", self.root))
-        self.client = self.enterContext(TestClient(app))
+        self.client = self.enterContext(TestClient(app, base_url="http://127.0.0.1:5173",
+            headers={"Origin": "http://127.0.0.1:5173"}))
         self.provider = Mock()
         self.reply = self.provider.generate_structured
         self.provider.generate.return_value = ProviderResult(json.dumps(PLAN), TokenUsage())

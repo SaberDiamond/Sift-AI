@@ -37,7 +37,8 @@ class DecisionTests(unittest.TestCase):
         self.enterContext(patch.object(documents, "ROOT", Path(tmp)))
         self.workspace = documents.create_workspace()
         documents.upload(self.workspace, "pilot.md", b"Annual benefit USD 150.")
-        self.client = self.enterContext(TestClient(app))
+        self.client = self.enterContext(TestClient(app, base_url="http://127.0.0.1:5173",
+            headers={"Origin": "http://127.0.0.1:5173"}))
         self.provider = Mock()
         self.logger = Mock()
         plan = dict(PLAN, summary="Compare improvements to a retail ordering app.",

@@ -58,7 +58,7 @@ function decision(){
     <p>Test onboarding with prospective customers before launch. The simulated interviews flag setup friction but cannot establish willingness to pay.</p>
     <details><summary>Evidence · Pilot economics, Table C1</summary>${inputs()}<p>The original assumptions are shown above. Any slider change affects only this browser scenario.</p></details>
     <details><summary>Evidence · Customer interviews</summary>Simulated feedback highlights confusing setup. It does not identify a preferred pilot or validate real demand.</details>
-    <p>This scripted example uses your priority and the modeled comparison. The reviewer makes the final decision.</p>`
+    <p>This scripted example favors the highest modeled proxy for growth or the lowest build cost for budget protection. The reviewer makes the final decision.</p>`
 }
 function content(){
   switch(step){
@@ -70,7 +70,7 @@ function content(){
       <p>The brief will use your priority. All three options share the same launch rule.</p>`
     case 2:return `<div class="note"><strong>Case brief</strong><br>${choices[priority]} Compare all three pilots and flag gaps in customer evidence.</div>
       <h3>Consultant’s proposal</h3><ol class="plan"><li>Documents finds the assumptions in Table C1.</li><li>Data compares the pilots after you check the figures.</li><li>Documents retrieves the interview notes.</li><li>Customer Insights checks for adoption concerns.</li></ol>
-      <p>This approval advances a scripted example. No files or requests leave this page.</p>`
+      <p>This approval advances a scripted example. No case data is sent to an AI service.</p>`
     case 3:return `<p><strong>Documents · Retrieved</strong> &nbsp; Pilot economics.txt, Table C1</p>${inputs()}
       <p><strong>Customer Insights · Reviewed</strong><br>Simulated interviews flag confusing setup. The evidence cannot establish a preference between the pilots.</p>
       <p><strong>Data · Waiting for review</strong><br>Build costs are paid once. A failed pilot means no launch spending and no added ARR.</p>
