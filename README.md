@@ -1,10 +1,10 @@
 # Sift AI
 
+**[Visit the website](https://saberdiamond.github.io/Sift-AI/) · [Try the interactive demo](https://saberdiamond.github.io/Sift-AI/demo/) · [Run locally](#run-locally)**
+
 Sift AI helps a product manager decide which initiative to investigate or pilot. A persistent Consultant conversation brings together customer feedback, company documents and financial assumptions. The reviewer can trace a recommendation back to the passages and calculations behind it.
 
 **V1 is a local, single-reviewer application.** One controlled Gemini synthesis produced a validated Decision Brief that persisted in an isolated copy of a completed investigation. This verifies one case, with broader model reliability still unproven.
-
-[Website source](pages/) · [Interactive demo source](pages/demo/) · [Run locally](#run-locally)
 
 ![Agent Office with the Consultant at the meeting table and four specialist stations](pages/assets/01-agent-office.jpg)
 
@@ -42,7 +42,7 @@ See the [implementation notes](docs/implementation.md) for API examples and safe
 
 ## Run locally
 
-**Website only.** Serve the self-contained `pages/` directory with `python3 -m http.server 8080 --bind 127.0.0.1 --directory pages`. Open the [local site](http://127.0.0.1:8080/) or [guided demo](http://127.0.0.1:8080/demo/). No build, backend or key is required. Only this directory is intended for a future Pages artifact.
+**Website only.** Serve the self-contained `pages/` directory with `python3 -m http.server 8080 --bind 127.0.0.1 --directory pages`. Open the [local site](http://127.0.0.1:8080/) or [guided demo](http://127.0.0.1:8080/demo/). No build, backend or key is required. GitHub Actions publishes only this directory to GitHub Pages.
 
 **Full application.** Use Python 3.12 with SQLite FTS5, Node.js and npm. The frontend was tested with Node 26.11.1. From a fresh checkout, install the pinned project dependencies.
 
